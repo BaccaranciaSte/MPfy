@@ -328,9 +328,15 @@ class LocalIndex(
       host.readingStarted()
     }
     store.tx { store.update(f.copy(state = LocalStore.PROBING)) }
+    // An Error too: thrown on the scan's thread and not caught, the file would stay "being read"
+    // and the scan would stop there with no word.
     val p = try {
       reader.probe(f.row())
     } catch (e: Exception) {
+      Probe(Probe.Outcome.UNREADABLE, null)
+    } catch (e: StackOverflowError) {
+      Probe(Probe.Outcome.UNREADABLE, null)
+    } catch (e: OutOfMemoryError) {
       Probe(Probe.Outcome.UNREADABLE, null)
     }
     runFiles++

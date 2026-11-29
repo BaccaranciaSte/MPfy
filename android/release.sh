@@ -185,6 +185,12 @@ build() {
     rm -f "$apk"
     die "the APK does not say versionCode $code"
   fi
+  # mpfy.diag left on in a gradle.properties: a debuggable build opens the page's tools and
+  # takes an update address from any app.
+  if grep -q "application-debuggable" <<<"$badging"; then
+    rm -f "$apk"
+    die "the APK is debuggable (mpfy.diag is on): never published"
+  fi
 
   local size sha
   size=$(stat -c %s "$apk")

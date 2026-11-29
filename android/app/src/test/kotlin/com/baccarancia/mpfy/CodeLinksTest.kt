@@ -74,6 +74,9 @@ class CodeLinksTest {
     assertNull(CodeLinks.codeOf(view, "mpfy://collega?s=$s1", null))
     assertNull(CodeLinks.codeOf("android.intent.action.MAIN", "mpfy://fonte?s=$s1", null))
     assertNull(CodeLinks.codeOf(null, null, "  "))
+    // An extra that is no code of ours (any app can send one) never reaches the page.
+    assertNull(CodeLinks.codeOf(null, null, "x".repeat(100000)))
+    assertNull(CodeLinks.codeOf(null, null, "<script>alert(1)</script>"))
   }
 
   private val androidNs = "http://schemas.android.com/apk/res/android"

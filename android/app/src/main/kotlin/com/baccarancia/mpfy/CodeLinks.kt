@@ -79,11 +79,12 @@ object CodeLinks {
   }
 
   /**
-   * The code MainActivity opens the add screen with (#aggiungi=): the extra "code" as given, else
+   * The code MainActivity opens the add screen with (#aggiungi=): the extra "code" when it is a code or a link of ours, else
    * the link of a VIEW intent (the camera app, a tapped link) when it is one of ours.
    */
   fun codeOf(action: String?, data: String?, extra: String?): String? {
-    extra?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    // Any app can start the activity with this extra: only a code or a link of ours passes.
+    extra?.let { scanned(it) }?.let { return it }
     if (action != Intent.ACTION_VIEW || data == null) return null
     return parse(data)?.text()
   }

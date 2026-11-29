@@ -184,6 +184,10 @@ class FileProbe(private val io: ProbeIo, private val art: ArtSink) : FileReader 
       return read(row, f)
     } catch (e: Exception) {
       return Probe(Probe.Outcome.UNREADABLE, null)
+    } catch (e: StackOverflowError) {
+      return Probe(Probe.Outcome.UNREADABLE, null)
+    } catch (e: OutOfMemoryError) {
+      return Probe(Probe.Outcome.UNREADABLE, null)
     } finally {
       runCatching { f.close() }
     }

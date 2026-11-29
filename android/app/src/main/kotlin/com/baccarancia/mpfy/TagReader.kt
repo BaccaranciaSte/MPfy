@@ -103,11 +103,16 @@ object TagReader {
   // A value frame, comment or item longer than this is none of these.
   private const val MAX_VALUE = 4096
 
+  /** A list a file cannot fill: past [max] items the rest is left out (a tag can hold a million tiny frames). */
+  private class Capped<T>(private val max: Int) : ArrayList<T>() {
+    override fun add(element: T): Boolean = size < max && super.add(element)
+  }
+
   private class Found {
     var walked = true
-    val pictures = ArrayList<Picture>()
-    val synced = ArrayList<List<SyncedLine>>()
-    val texts = ArrayList<String>()
+    val pictures = Capped<Picture>(32)
+    val synced = Capped<List<SyncedLine>>(16)
+    val texts = Capped<String>(16)
     var sampleRate: Int? = null
     var bitDepth: Int? = null
     var audioStart = 0L
@@ -646,14 +651,15 @@ object TagReader {
         }
         boxEnd = end
       }
-      out.add(Box(type, p + head, boxEnd))
+      // Of the file's own boxes only moov is read: a file made of millions of empty ones is walked, not kept.
+      if (!top || type == "moov") out.add(Box(type, p + head, boxEnd))
       p = boxEnd
     }
     return out
   }
 
   private fun mp4(src: ByteSource, f: Found) {
-    for (moov in boxes(src, 0, src.size, true, f).filter { it.type == "moov" }) {
+    for (moov in boxes(src, 0, src.size, true, f)) {
       for (b in boxes(src, moov.start, moov.end, false, f)) {
         when (b.type) {
           "udta" -> for (m in boxes(src, b.start, b.end, false, f)) if (m.type == "meta") meta(src, m, f)
@@ -781,13 +787,27 @@ object TagReader {
   }
 
   // The source parser's decoding, byte order marks and all.
-  private fun decode(d: ByteArray, from: Int, to: Int, e: Enc): String? {
-    val n = to - from
-    if (n >= 2 && u8(d, from) == 0xff && u8(d, from + 1) == 0xfe) return decode(d, from + 2, to, e)
-    if (e == Enc.UTF16LE && n >= 2 && u8(d, from) == 0xfe && u8(d, from + 1) == 0xff) {
-      if (n and 1 != 0) return null
-      return decode(swapped(d, from, to), 0, n, e)
+  private fun decode(d0: ByteArray, from0: Int, to0: Int, e: Enc): String? {
+    // The marks are taken off in a loop, never by calling itself: a text made of marks alone
+    // (2 MB of them fit in a frame) would otherwise use the whole stack.
+    var start = from0
+    var swap = false
+    while (to0 - start >= 2) {
+      val a = u8(d0, if (swap) start + 1 else start)
+      val b = u8(d0, if (swap) start else start + 1)
+      if (a == 0xff && b == 0xfe) {
+        start += 2
+      } else if (e == Enc.UTF16LE && a == 0xfe && b == 0xff) {
+        if ((to0 - start) and 1 != 0) return null
+        swap = !swap
+      } else {
+        break
+      }
     }
+    val d = if (swap) swapped(d0, start, to0) else d0
+    val from = if (swap) 0 else start
+    val to = if (swap) to0 - start else to0
+    val n = to - from
     return when (e) {
       Enc.UTF16BE -> if (n and 1 != 0) null else utf16le(swapped(d, from, to), 0, n)
       Enc.UTF16LE -> utf16le(d, from, to)

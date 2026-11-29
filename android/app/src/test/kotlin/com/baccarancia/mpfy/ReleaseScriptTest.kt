@@ -41,8 +41,18 @@ class ReleaseScriptTest {
         parentFile!!.mkdirs()
         writeText("export const APP_VERSION = '2.0.0';\n")
       }
-      // A gradlew that writes down what it is asked and fails the build.
-      File(android, "gradlew").writeText("#!/usr/bin/env bash\necho \"\$*\" >> \"\$(dirname \"\$0\")/../gradlew-calls.txt\"\n[ \"\$1\" = --stop ] && exit 0\nexit 1\n")
+      // The checks the script runs before any version exists: here they all say yes.
+      File(repo, "package.json").writeText("{\n  \"name\": \"mpfy\",\n  \"version\": \"2.0.0\",\n  \"scripts\": { \"test\": \"node -e 0\" }\n}\n")
+      File(repo, "package-lock.json").writeText("{\n  \"name\": \"mpfy\",\n  \"version\": \"2.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": { \"\": { \"name\": \"mpfy\", \"version\": \"2.0.0\" } }\n}\n")
+      File(repo, "web/dev").mkdirs()
+      File(repo, "web/dev/unit.mjs").writeText("")
+      File(repo, "web/dev/check.mjs").writeText("")
+      File(android, "worklet").mkdirs()
+      File(android, "worklet/package.json").writeText("{ \"name\": \"worklet\", \"version\": \"1.0.0\", \"scripts\": { \"build\": \"node -e 0\" } }\n")
+      val pkg = File(repo, "package.json")
+      val pkgBefore = pkg.readBytes()
+      // A gradlew that writes down what it is asked and fails the build (not the tests before it).
+      File(android, "gradlew").writeText("#!/usr/bin/env bash\necho \"\$*\" >> \"\$(dirname \"\$0\")/../gradlew-calls.txt\"\n[ \"\$1\" = assembleRelease ] && exit 1\nexit 0\n")
       File(repo, ".gitignore").writeText("gradlew-calls.txt\nstore.jks\n")
       val store = File(repo, "store.jks").apply { writeText("not a keystore") }
       val gradleBefore = gradle.readBytes()
@@ -66,6 +76,7 @@ class ReleaseScriptTest {
       assertTrue("the daemon is stopped after a failed build: $calls", calls.last() == "--stop")
       assertArrayEquals("build.gradle.kts as it was", gradleBefore, gradle.readBytes())
       assertArrayEquals("util.js as it was", utilBefore, util.readBytes())
+      assertArrayEquals("package.json as it was", pkgBefore, pkg.readBytes())
       assertTrue(out, out.contains("the version bump is undone"))
       assertTrue("nothing of the password on the screen", !out.contains("not-the-password"))
     } finally {

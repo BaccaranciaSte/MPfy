@@ -301,7 +301,8 @@ object Lookups {
     BitmapFactory.decodeByteArray(image, 0, image.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
-    while (bounds.outWidth / (sample * 2) >= CoverArt.LARGE && bounds.outHeight / (sample * 2) >= CoverArt.LARGE) sample *= 2
+    // By the longer side: a picture 65535 px wide and thin would else be decoded whole (hundreds of MB).
+    while (bounds.outWidth / (sample * 2) >= CoverArt.LARGE || bounds.outHeight / (sample * 2) >= CoverArt.LARGE) sample *= 2
     val bmp = BitmapFactory.decodeByteArray(image, 0, image.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
     try {
       val large = jpeg(bmp, CoverArt.LARGE) ?: return null
