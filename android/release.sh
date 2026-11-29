@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # MPfy releases, run by hand on the PC (Git Bash).
 #
-#   bash android/release.sh <versionName>   bump the version, build and sign the APK, write latest.json
+#   bash android/release.sh <versionName>   run every test, bump the version, build and sign the APK,
+#                                           write latest.json
+#   bash android/release.sh --try            install that APK on the phone attached by USB and wait
+#                                           for it to reach one of its sources
 #   bash android/release.sh --publish        publish what the last build made as a GitHub release
 #
-# The two steps are apart so the version bump is committed and pushed before the tag exists.
+# The steps are apart so the version bump is committed and pushed before the tag exists. A build
+# starts only with every test green (about ten minutes), and a release goes out only after a real
+# phone, with the new app, reached a real source: no test here says that (a release once left the
+# phones unable to connect with all of them green). With no phone around: MPFY_NO_PHONE=1.
 # The keystore password is read from ~/.mpfy-sign/pass.ps1 when MPFY_KEYSTORE_PASS is not set; it
 # only ever goes to the Gradle command, never to the screen or a file.
 set -euo pipefail
@@ -13,7 +19,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 gradle_file="$here/app/build.gradle.kts"
 util_js="$repo/web/js/util.js"
+pkg="$repo/package.json"
+lock="$repo/package-lock.json"
 out="$here/release"
+app_id=com.baccarancia.mpfy
 release_digest=eebd3974aeb11734bac7aa96c1dead16fde3ad4887b9a54d3d973158d51ea50e
 gh_repo=BaccaranciaSte/MPfy
 
@@ -34,6 +43,8 @@ on_exit() {
     if [ "$built" != 1 ]; then
       cp "$bumped/build.gradle.kts" "$gradle_file"
       cp "$bumped/util.js" "$util_js"
+      cp "$bumped/package.json" "$pkg"
+      cp "$bumped/package-lock.json" "$lock"
       echo "release.sh: the version bump is undone" >&2
     fi
     rm -rf "$bumped"
@@ -83,6 +94,26 @@ json_field() {
   node -e 'const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(String(j[process.argv[2]]))' "$(cygpath -w "$1")" "$2"
 }
 
+# Everything that can say no before a version exists: the source's and the core's tests, the page's
+# checks, the app's unit tests. Each log is kept whole in release/.
+check_step() {
+  local step=$1
+  shift
+  echo "release.sh: $step"
+  "$@" >"$out/test-$step.log" 2>&1 || die "$step failed: see $out/test-$step.log"
+}
+
+gate() {
+  mkdir -p "$out"
+  echo "release.sh: tests first, about ten minutes"
+  check_step source-and-core npm --prefix "$repo" test
+  check_step page-units node "$repo/web/dev/unit.mjs"
+  check_step page-checks node "$repo/web/dev/check.mjs" "$repo/web" "$out/test-page-checks.txt"
+  export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
+  (cd "$here" && check_step app-units ./gradlew testDebugUnitTest --console=plain)
+  (cd "$here" && ./gradlew --stop >/dev/null)
+}
+
 build() {
   local new=$1
   clean_tree || die "Commit or stash first"
@@ -103,12 +134,20 @@ build() {
   min_sdk=$(sed -nE 's/^[[:space:]]*minSdk = ([0-9]+)$/\1/p' "$gradle_file")
   [ -n "$min_sdk" ] || die "minSdk not found"
 
+  gate
+
   bumped=$(mktemp -d)
   cp "$gradle_file" "$bumped/build.gradle.kts"
   cp "$util_js" "$bumped/util.js"
+  cp "$pkg" "$bumped/package.json"
+  cp "$lock" "$bumped/package-lock.json"
   sed -i -E "s/^([[:space:]]*versionCode = )[0-9]+$/\1$code/" "$gradle_file"
   sed -i -E "s/^([[:space:]]*versionName = )\"[0-9.]+\"$/\1\"$new\"/" "$gradle_file"
   sed -i -E "s/^export const APP_VERSION = '[0-9.]+';$/export const APP_VERSION = '$new';/" "$util_js"
+  # The source says the same version (its package.json, which the phone's install script compares
+  # too), and the worklet's bundle is made again: it must be newer than package.json.
+  (cd "$repo" && npm version "$new" --no-git-tag-version --allow-same-version >/dev/null)
+  (cd "$here/worklet" && npm run build >"$out/worklet-build.log" 2>&1) || die "the worklet build failed: see $out/worklet-build.log"
   echo "versionCode $cur_code -> $code, versionName $cur_name -> $new"
 
   local keystore="${MPFY_KEYSTORE:-$HOME/.mpfy-sign/mpfy-release.jks}"
@@ -129,7 +168,6 @@ build() {
   (cd "$here" && ./gradlew --stop >/dev/null)
   daemon=0
 
-  mkdir -p "$out"
   local apk="$out/MPfy-$new.apk"
   cp "$here/app/build/outputs/apk/release/app-release.apk" "$apk"
 
@@ -159,7 +197,51 @@ build() {
   echo "versionName $new"
   echo "size $size"
   echo "sha256 $sha"
-  echo "Now commit, push, then: bash android/release.sh --publish"
+  echo "Now commit, push, then: bash android/release.sh --try, and bash android/release.sh --publish"
+}
+
+# The APK of the last build, or abort: the one latest.json names, unchanged since.
+built_apk() {
+  [ -f "$out/latest.json" ] || die "no build: run bash android/release.sh <versionName> first"
+  local apk
+  apk="$out/MPfy-$(json_field "$out/latest.json" versionName).apk"
+  [ -f "$apk" ] || die "missing $apk"
+  [ "$(sha256_of "$apk")" = "$(json_field "$out/latest.json" sha256)" ] || die "the APK changed since the build"
+  echo "$apk"
+}
+
+# The last build on a real phone: installed over the app that is there (same key, its data stays),
+# started, and it must say one of its sources is connected. Then release/tried holds the APK's hash.
+try_phone() {
+  local apk adb serial n
+  apk=$(built_apk)
+  adb="$(sdk_dir)/platform-tools/adb.exe"
+  [ -x "$adb" ] || die "no adb at $adb"
+  serial=${MPFY_PHONE:-}
+  if [ -z "$serial" ]; then
+    n=$("$adb" devices | tr -d '\r' | grep -cE '[[:space:]]device$' || true)
+    [ "$n" = 1 ] || die "expected one phone on USB, found $n (several: MPFY_PHONE=<serial from adb devices>)"
+    serial=$("$adb" devices | tr -d '\r' | sed -nE 's/^([^[:space:]]+)[[:space:]]+device$/\1/p')
+  fi
+  export MSYS_NO_PATHCONV=1
+  local since
+  since=$("$adb" -s "$serial" shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
+  echo "release.sh: installing $(basename "$apk") on $serial"
+  "$adb" -s "$serial" install -r "$(cygpath -w "$apk")" >/dev/null || die "the install failed (another key on the phone? the screen asked something?)"
+  "$adb" -s "$serial" shell am start -n "$app_id/.MainActivity" >/dev/null
+  # The core tells its sources at every change: "sources (2): 1a2b connected principal; 0000 ...".
+  # The phone's own music (0000) is no source to reach.
+  local line="" i
+  for i in $(seq 1 45); do
+    sleep 2
+    line=$("$adb" -s "$serial" logcat -d -s MPfyCore:I -T "$since" | tr -d '\r' | grep -E 'sources \([0-9]+\): ' | tail -n 1 || true)
+    if grep -qE '(: |; )[0-9a-f]*[1-9a-f][0-9a-f]* connected' <<<"$line"; then
+      sha256_of "$apk" >"$out/tried"
+      echo "release.sh: the phone reached a source: ${line#*MPfyCore: }"
+      return 0
+    fi
+  done
+  die "after 90 s the app reached no source: ${line:-it said nothing about its sources}"
 }
 
 publish() {
@@ -177,9 +259,10 @@ publish() {
   v=$(json_field "$out/latest.json" versionName)
   name_line=$(one_line '^[[:space:]]*versionName = "[0-9]+\.[0-9]+\.[0-9]+"$' "$gradle_file")
   [ "$(sed -E 's/.*"([^"]*)"$/\1/' <<<"$name_line")" = "$v" ] || die "build.gradle.kts and latest.json name different versions"
-  apk="$out/MPfy-$v.apk"
-  [ -f "$apk" ] || die "missing $apk"
-  [ "$(sha256_of "$apk")" = "$(json_field "$out/latest.json" sha256)" ] || die "the APK changed since the build"
+  apk=$(built_apk)
+  if [ "${MPFY_NO_PHONE:-}" != 1 ]; then
+    [ "$(cat "$out/tried" 2>/dev/null)" = "$(sha256_of "$apk")" ] || die "this build was not tried on a phone: bash android/release.sh --try (no phone around: MPFY_NO_PHONE=1)"
+  fi
 
   local answer
   read -r -p "Pubblicare MPfy $v? [s/N] " answer
@@ -189,6 +272,7 @@ publish() {
 
 case "${1:-}" in
   --publish) publish ;;
-  "") die "usage: bash android/release.sh <versionName> | --publish" ;;
+  --try) try_phone ;;
+  "") die "usage: bash android/release.sh <versionName> | --try | --publish" ;;
   *) build "$1" ;;
 esac
