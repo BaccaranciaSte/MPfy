@@ -16,7 +16,7 @@ import { fakeServices } from './fake-services.mjs'
 
 const body = (r) => json(r)
 const FAST = { acoustid: 0, musicbrainz: 0, caa: 0, wikidata: 0, commons: 0 }
-const PHOTOS = { startDelayMs: 30, idleMs: 60, busyMs: 20 }
+const PHOTOS = { startDelayMs: 30, idleMs: 60, busyMs: 20, failureMs: 20 }
 
 function jpeg (seed) {
   return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]), Buffer.from('JFIF\0' + seed.padEnd(9, '.')), Buffer.from([0xff, 0xd9])])

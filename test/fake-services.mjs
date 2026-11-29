@@ -54,6 +54,15 @@ export async function fakeServices () {
       return send(res, 200, answer)
     },
     wikidata (req, res, url) {
+      // wbgetclaims (one property of an item): the claims of the item's "<id>|claims" answer.
+      if (url.searchParams.get('action') === 'wbgetclaims') {
+        const id = url.searchParams.get('entity')
+        const whole = answers.wikidata[id + '|claims']
+        if (whole === undefined) return send(res, 404, { error: 'Not Found' })
+        const claims = whole.entities[id].claims
+        const p = url.searchParams.get('property')
+        return send(res, 200, { claims: claims[p] ? { [p]: claims[p] } : {} })
+      }
       const answer = answers.wikidata[url.searchParams.get('ids') + '|' + url.searchParams.get('props')]
       if (answer === undefined) return send(res, 404, { error: 'Not Found' })
       return send(res, 200, answer)

@@ -17,7 +17,7 @@
 //   library, and an app before 1.1.9 simply does not look at it.
 // - One artist at a time, after the details' own queue is empty; what was found, and what was
 //   not, is kept in artist-photos.json, so each artist is asked once. A failure (a service busy)
-//   is tried again after 6 h, 12 h, 24 h, then once a week; "no picture" is final until
+//   is tried again after 2 h, 4 h, 8 h, then once a week; "no picture" is final until
 //   PHOTOS_V moves.
 // - What leaves the source: the artist's name and a song's title and length to MusicBrainz (as for the
 //   genres), the artist's item to Wikidata, the picture's file name to Wikimedia Commons.
@@ -35,7 +35,8 @@ const ASK_WIDTH = 1280
 const START_DELAY_MS = 90 * 1000
 const IDLE_MS = 10 * 60 * 1000 // nothing to ask: the library is looked at again after this
 const BUSY_MS = 15 * 1000 // the details' queue is at work: its turn first
-const RETRY_BASE_MS = 6 * 3600 * 1000
+const RETRY_BASE_MS = 2 * 3600 * 1000
+const AFTER_FAILURE_MS = 60 * 1000 // a service said it is busy: a pause before the next artist
 const MAX_TRIES = 4
 const LATE_RETRY_MS = 7 * 24 * 3600 * 1000 // after those tries: a service down for days must not leave an artist without for good
 const SONGS_TRIED = 3
@@ -63,7 +64,7 @@ export class ArtistPhotos {
    * @param {number} [deps.retryBaseMs]
    * @param {() => number} [deps.now]
    */
-  constructor ({ library, details, dataDir, square = null, startDelayMs = START_DELAY_MS, idleMs = IDLE_MS, busyMs = BUSY_MS, retryBaseMs = RETRY_BASE_MS, now = Date.now }) {
+  constructor ({ library, details, dataDir, square = null, startDelayMs = START_DELAY_MS, idleMs = IDLE_MS, busyMs = BUSY_MS, retryBaseMs = RETRY_BASE_MS, failureMs = AFTER_FAILURE_MS, now = Date.now }) {
     this.library = library
     this.details = details
     this.square = square
@@ -71,6 +72,7 @@ export class ArtistPhotos {
     this.idleMs = idleMs
     this.busyMs = busyMs
     this.retryBaseMs = retryBaseMs
+    this.failureMs = failureMs
     this.now = now
     this.file = path.join(path.resolve(dataDir), 'artist-photos.json')
     this._records = new Map() // artist id -> { v, state: 'found'|'none'|'failed', at, tries }
@@ -215,7 +217,8 @@ export class ArtistPhotos {
       if (err instanceof Stopped || this._closed) return this.idleMs
       // The network is away: nothing is written, the same artist again later.
       if (err instanceof Offline) return this.idleMs
-      if (!(err instanceof LookupFailed)) logError('picture of ' + artist.id + ': ' + (err && err.message))
+      // Why, once per try: without it a service that refuses everything looks like bad luck.
+      logError('picture of ' + artist.id + ' not found now: ' + (err && err.message))
       state = 'failed'
     } finally {
       this._abort = null
@@ -225,7 +228,7 @@ export class ArtistPhotos {
     this._records.set(artist.id, { v: PHOTOS_V, state, at: this.now(), tries })
     this.stats[state]++
     this._save()
-    return 0
+    return state === 'failed' ? this.failureMs : 0
   }
 
   // The picture's bytes, or null: no such artist, no item, no image.
@@ -243,11 +246,9 @@ export class ArtistPhotos {
     const answer = await d._mb('/ws/2/artist/' + encodeURIComponent(mbid) + '?inc=url-rels&fmt=json', ctx)
     const qid = answer === null ? null : wikidataOf(answer)
     if (qid === null) return null
-    // The same question the genres ask of the item (its claims), so one answer shape to read.
-    const item = await d._wd('/w/api.php?action=wbgetentities&ids=' + qid + '&props=claims&format=json', ctx)
-    // An item merged into another answers under the other's id.
-    const entity = item && item.entities ? item.entities[qid] || Object.values(item.entities)[0] : null
-    const file = entity ? imageOf(entity.claims) : null
+    // Its image statements alone: the whole item of a famous artist is megabytes.
+    const item = await d._wd('/w/api.php?action=wbgetclaims&entity=' + qid + '&property=P18&format=json', ctx)
+    const file = item ? imageOf(item.claims) : null
     if (file === null) return null
     return d._commons(file, ASK_WIDTH, ctx)
   }
