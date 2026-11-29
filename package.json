@@ -4,7 +4,7 @@
   "private": true,
   "description": "MPfy: personal music player, served by phones or servers and reached over HyperDHT",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22"
   },

@@ -3,9 +3,7 @@
 // that already has it is left (a second install changes nothing); a version that differs, or a hunk
 // that is neither there nor applied, stops the install, so a dependency bump never loses a fix in silence.
 //
-// hyperdht@6.36.0: with the phone and the source behind the same public address (home Wi-Fi), the LAN
-// shortcut's stream was destroyed by a holepunch giving up about 1 ms before its first packet came:
-// half of the first connections failed. Ported from Marvento's patch for 6.33.0.
+// No patch at the moment: patches/ is empty and an install changes nothing.
 
 import fs from 'node:fs'
 import path from 'node:path'
