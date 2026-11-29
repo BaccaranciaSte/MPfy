@@ -27,7 +27,7 @@ import { validPhoto } from './profiles.mjs'
 import { SOCIAL_VERSION, AHEAD_MS } from './social.mjs'
 import { directIdOf, accessValid, BODY_BASE, BODY_PER_RECIPIENT, PAGE, MAX_PAGE, MAX_WAIT_MS } from './chat.mjs'
 import { RECENTS_PAGE, MAX_RECENTS_PAGE, MAX_RECENTS } from './users.mjs'
-import { cleanName } from './util.mjs'
+import { cleanName, logError } from './util.mjs'
 import { ACOUSTID_KEY_RE } from './details.mjs'
 import { MAX_ASKED } from './comments.mjs'
 import { LyricsError, MAX_LYRICS_BYTES } from './lrc.mjs'
@@ -1564,6 +1564,12 @@ export function createApiHandler (ctx) {
 
   // ------------------------------------------------------------------- admin
 
+  // The code changes at once (the old one admits nobody from this line on); listening on the
+  // new one goes on behind the answer.
+  function codeAfterRemoval () {
+    ctx.rotateCode().catch((err) => logError('pairing code not changed after a removal: ' + err.message))
+  }
+
   async function admin (req, res, seg, caller) {
     const method = req.method
     const [a, b] = seg
@@ -1626,6 +1632,9 @@ export function createApiHandler (ctx) {
       // connections from here on. Our own connection carries this answer, so it
       // closes once its open channels are done (or after the grace).
       if (!people.removeClient(key, { graceMs: key === who ? 3000 : 0 })) throw new HttpError(404, 'Dispositivo non trovato')
+      // A device taken away knew the code: a new one, so it cannot pair again with it.
+      // (A device that leaves by itself is not sent away: the code stays.)
+      if (key !== who) codeAfterRemoval()
       return sendJson(req, res, 200, { ok: true })
     }
     if (n === 1 && a === 'profiles' && method === 'GET') {
@@ -1651,6 +1660,7 @@ export function createApiHandler (ctx) {
       ownerOnly(caller)
       if (!isProfileId(b)) throw new HttpError(404, 'Profilo non trovato')
       people.removeProfile(b)
+      codeAfterRemoval()
       return sendJson(req, res, 200, { ok: true })
     }
     if (n === 1 && a === 'claim' && method === 'POST') {

@@ -108,6 +108,11 @@ test('admin API over P2P: you, the code, rotation keeping paired devices, revoke
   const rejected = app.transport.stats.rejected
   assert.equal(await c.link.waitConnected(4000), false, 'C is refused by the firewall now')
   assert.ok(app.transport.stats.rejected > rejected)
+  // ...not even with the code it knew: a removal changes it, and every member reads the new one.
+  const code3 = app.code
+  assert.notEqual(code3, code2, 'the code changed when C was removed')
+  assert.equal(body(await b.call('GET', '/api/admin/code')).code, code3, 'a member reads the new code')
+  await assert.rejects(pair(code2, { keyPair: generateKeyPair(), dht: node(), timeout: 4000 }), (err) => err.code === 'UNREACHABLE' || err.code === 'REFUSED')
 
   // B removes itself: it gets its answer, then its connection is closed.
   const r2 = await b.call('DELETE', '/api/admin/clients/self', { timeout: 5000 })
@@ -116,6 +121,7 @@ test('admin API over P2P: you, the code, rotation keeping paired devices, revoke
   await waitFor(() => !b.link.status.connected, { timeout: 10000, what: 'B disconnected' })
   assert.equal(app.clients.has(b.keyPair.publicKey), false)
   assert.equal(await b.link.waitConnected(4000), false)
+  assert.equal(app.code, code3, 'a device that leaves by itself does not change the code')
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'clients.json'), 'utf8')).map((x) => x.name), ['Telefono A'])
 
   // A is untouched.
