@@ -151,11 +151,38 @@ function mountDesktop() {
 }
 desktop.addEventListener('change', mountDesktop);
 
+// ---- an app, not a page ----
+// Nothing is dragged out of it (a cover, a link, a selected title), and the browser's own menu
+// opens only where there is something to copy or to paste: a field, or what styles.css leaves
+// selectable. A link or a text dropped on it from outside goes nowhere (setupDrop).
+const elementOf = (node) => (node && node.nodeType === 1 ? node : node?.parentElement || null);
+const inField = (node) => !!elementOf(node)?.closest('input, textarea, [contenteditable]');
+function selectable(node) {
+  const el = elementOf(node);
+  if (!el) return false;
+  const cs = getComputedStyle(el);
+  return (cs.userSelect || cs.webkitUserSelect) !== 'none';
+}
+function setupStandards() {
+  window.addEventListener('dragstart', (e) => {
+    if (!inField(e.target)) e.preventDefault();
+  });
+  window.addEventListener('contextmenu', (e) => {
+    if (!inField(e.target) && !selectable(e.target)) e.preventDefault();
+  });
+}
+
 // ---- drag and drop upload onto the window ----
 function setupDrop() {
   const zone = document.getElementById('dropzone');
   let depth = 0;
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  // Anything else dragged over the page (a link, a text) is refused: it would open in place of the app.
+  const refuse = (e) => {
+    if (inField(e.target)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  };
   window.addEventListener('dragenter', (e) => {
     if (!hasFiles(e)) return;
     depth++;
@@ -168,9 +195,10 @@ function setupDrop() {
   });
   window.addEventListener('dragover', (e) => {
     if (hasFiles(e)) e.preventDefault();
+    else refuse(e);
   });
   window.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e)) return refuse(e);
     e.preventDefault();
     depth = 0;
     zone.hidden = true;
@@ -434,6 +462,7 @@ async function boot() {
   mountMiniPlayer(document.getElementById('mini'));
   friendsSide.mount(document.getElementById('app'));
   mountDesktop();
+  setupStandards();
   setupDrop();
 
   quality.init();

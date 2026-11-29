@@ -2767,6 +2767,63 @@ async function chats(vp) {
   await fetch(`${base}/__mock/reset?sources=2`);
 }
 
+/**
+ * An app, not a page: no text is selected and nothing is dragged, except a field and the titles one
+ * may want to copy; the browser's own menu opens only there; a link dropped on the app goes nowhere.
+ */
+async function standards(vp) {
+  const { tag, mobile } = vpOf(vp);
+  log(`\n== ${tag} an app, not a page`);
+  await setViewport(vp);
+  await fetch(`${base}/__mock/reset?sources=2`);
+  await go(`${base}/?nosw`, 1500);
+  const al = await evaluate(`return [...mpfy.store.d.albums.values()].find((a) => a.name === 'Fari nella nebbia').id;`);
+  await go(`${base}/album/${al}?nosw`, 1500);
+  await click('.track-row .tr-main');
+  await sleep(2500);
+  await click(mobile ? '.mini-main' : '.pb-cover-btn');
+  await sleep(1200);
+  const probe = `
+    const us = (el) => (el ? getComputedStyle(el).userSelect : 'missing');
+    const q = (sel) => document.querySelector(sel);
+    const stopped = (type, el, dt) => {
+      if (!el) return 'missing';
+      const e = type === 'contextmenu' ? new MouseEvent(type, { bubbles: true, cancelable: true }) : new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt || null });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };`;
+  const s = await evaluate(`${probe}
+    const field = document.createElement('input');
+    document.body.append(field);
+    const link = new DataTransfer();
+    link.setData('text/uri-list', 'https://example.org/');
+    const title = q('.np .np-title span');
+    const out = {
+      body: us(document.body), row: us(q('.track-row .tr-title-text')), src: us(q('.np .np-src')), cover: us(q('.np .np-cover')),
+      title: us(title), artist: us(q('.np .np-artist')), hero: us(q('.hero-title')), bar: ${mobile} ? 'text' : us(q('.pb-title')), field: us(field),
+      dragCover: stopped('dragstart', q('.np .np-cover')), dragTitle: stopped('dragstart', title), dragField: stopped('dragstart', field),
+      menuCover: stopped('contextmenu', q('.np .np-cover')), menuTitle: stopped('contextmenu', title), menuField: stopped('contextmenu', field),
+      overLink: stopped('dragover', q('.np'), link), dropLink: stopped('drop', q('.np'), link), overField: stopped('dragover', field, link),
+    };
+    field.remove();
+    return out;`);
+  check(s.body === 'none' && s.row === 'none' && s.src === 'none' && s.cover === 'none', `${tag} no text is selected in the app (body ${s.body}, a row's title ${s.row}, the source's name ${s.src}, a cover ${s.cover})`);
+  check(s.title === 'text' && s.artist === 'text' && s.hero === 'text' && s.bar === 'text', `${tag} the titles can be selected to copy them (what plays ${s.title} and ${s.artist}, the page's ${s.hero}, the bar's ${s.bar})`);
+  check(s.field === 'text' && s.dragField === false && s.menuField === false && s.overField === false, `${tag} a field is left alone: its text selected, dragged, its menu (${s.field}, ${s.dragField}, ${s.menuField}, ${s.overField})`);
+  check(s.dragCover === true && s.dragTitle === true, `${tag} nothing is dragged out of the app, not a cover nor a selected title (${s.dragCover}, ${s.dragTitle})`);
+  check(s.menuCover === true && s.menuTitle === false, `${tag} the browser's own menu opens on a title, never on a cover (${s.menuCover}, ${s.menuTitle})`);
+  check(s.overLink === true && s.dropLink === true, `${tag} a link dropped on the app goes nowhere (${s.overLink}, ${s.dropLink})`);
+  await evaluate(`history.back(); return true;`);
+  await sleep(600);
+  await click('.track-row .tr-more');
+  await sleep(600);
+  const m = await evaluate(`${probe}
+    return { title: us(q('.layer-sheet .sheet-item-title')), sub: us(q('.layer-sheet .sheet-item-sub')), item: us(q('.layer-sheet .menu-label')) };`);
+  check(m.title === 'text' && m.sub === 'text' && m.item === 'none', `${tag} a song's menu: its title and artist can be copied, the entries not (${m.title}, ${m.sub}, ${m.item})`);
+  await evaluate(`history.back(); return true;`);
+  await sleep(500);
+}
+
 /** The quality labels in the track menu: the codec in capitals, ~ and the class when measured lower. */
 async function labels(vp) {
   const { tag } = vpOf(vp);
@@ -3305,6 +3362,7 @@ try {
     if (want('volume')) await evenVolume(vp);
     if (want('gapless')) await gapless(vp);
     if (want('labels')) await labels(vp);
+    if (want('standards')) await standards(vp);
   }
   // The phone's own music, at a phone's size and a PC's (1280x800).
   if (want('phone')) for (const vp of { 360: [PHONE], 1366: [{ width: 1280, height: 800 }] }[process.env.MPFY_SMOKE_VP] || [PHONE, { width: 1280, height: 800 }]) await phoneMusic(vp);

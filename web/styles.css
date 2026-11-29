@@ -54,6 +54,8 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
+  -webkit-user-select: none;
+  user-select: none;
   overflow: hidden;
   overscroll-behavior: none;
 }
@@ -68,6 +70,13 @@ input, textarea { font: inherit; color: inherit; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+/* An app, not a page: nothing is selected (body) or dragged, except a field one types in and what is
+   handy to copy: the title and the artist of what plays, the title of a page, and those of a song in
+   its menu (so every song's can be copied). app.js asks this same rule what the browser's own menu
+   is allowed on. */
+input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
+.np-title, .np-artist, .pb-title, .pb-artist, .hero-title, .sheet-item-title, .sheet-item-sub { -webkit-user-select: text; user-select: text; }
+img, a { -webkit-user-drag: none; }
 /* What a long press opens a menu on (press.js): a held finger starts no text selection there. */
 .long-press { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .ic { display: block; flex: none; }
