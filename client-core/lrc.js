@@ -36,6 +36,49 @@ const OFFSET_RE = /^offset\s*:\s*([+-]?\d{1,9})\s*$/i
 // their own readers ([x-romaji:14899:<base64>], [x-translation:...]): they are no lyrics, and a
 // file may carry more of them than lines to sing.
 const META_LINE_RE = /^\[(?:ar|ti|al|au|by|re|ve|length|offset|id|#|x-[a-z0-9_-]+)\s*:[^\]]*\]$/i
+// Two of those lines are worth keeping: how a line is read in Latin letters and what it means,
+// each for the line that starts at that millisecond, the words in base64.
+const EXTRA_RE = /^\[x-(romaji|translation)\s*:\s*(\d{1,9})\s*:\s*([A-Za-z0-9+/]*={0,2})\s*\]$/i
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+// Base64 of UTF-8 to a string, by hand (no Buffer and no TextDecoder where the phone's core
+// runs); a byte that is no UTF-8 becomes U+FFFD. At most `max` bytes are read.
+function base64Text (s, max = 4 * MAX_LINE) {
+  const bytes = []
+  let acc = 0
+  let bits = 0
+  for (let i = 0; i < s.length && bytes.length < max; i++) {
+    const v = B64.indexOf(s[i])
+    if (v < 0) break
+    acc = ((acc << 6) | v) & 0xffffff
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((acc >> bits) & 0xff)
+    }
+  }
+  let out = ''
+  for (let i = 0; i < bytes.length;) {
+    const b = bytes[i]
+    const more = b < 0x80 ? 0 : b >= 0xc2 && b < 0xe0 ? 1 : b >= 0xe0 && b < 0xf0 ? 2 : b >= 0xf0 && b < 0xf5 ? 3 : -1
+    let cp = more === 0 ? b : more === 1 ? b & 0x1f : more === 2 ? b & 0x0f : b & 0x07
+    let ok = more >= 0 && i + more < bytes.length
+    for (let k = 1; ok && k <= more; k++) {
+      if ((bytes[i + k] & 0xc0) !== 0x80) ok = false
+      else cp = (cp << 6) | (bytes[i + k] & 0x3f)
+    }
+    if (ok && (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || (more === 2 && cp < 0x800) || (more === 3 && cp < 0x10000))) ok = false
+    if (!ok) {
+      out += '�'
+      i++
+    } else {
+      out += String.fromCodePoint(cp)
+      i += more + 1
+    }
+  }
+  return out
+}
+
 // Who sings a line, written after its time by the same tools ([00:14.899]v1:..., bg:): not shown.
 const VOICE_RE = /^(?:v\d{1,2}|bg)\s*:\s*/i
 const WORD_TIME_RE = /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g
@@ -141,12 +184,22 @@ export function plainMisread (text) {
   return false
 }
 
-/** LRC to { kind: 'synced', lines: [{ t, text }] }. Throws LyricsError. */
+/**
+ * LRC to { kind: 'synced', lines: [{ t, text }] }. A line may also carry `ro` (how it is read in
+ * Latin letters) and `tr` (what it means), when the file has them for its time. Throws LyricsError.
+ */
 export function parseLrc (text) {
   const raw = linesOf(text)
   let offset = 0
   const parsed = []
+  const extra = { ro: new Map(), tr: new Map() }
   for (const line of raw) {
+    const x = EXTRA_RE.exec(line.trim())
+    if (x !== null) {
+      const words = cleanText(base64Text(x[3]))
+      if (words !== '') extra[x[1].toLowerCase() === 'romaji' ? 'ro' : 'tr'].set(Number(x[2]), words)
+      continue
+    }
     const tags = leadingTags(line)
     if (tags.offset !== null) offset = tags.offset
     if (tags.times.length > 0) parsed.push(tags)
@@ -155,7 +208,15 @@ export function parseLrc (text) {
   for (const { times, rest } of parsed) {
     const words = cleanText(rest.replace(VOICE_RE, '').replace(WORD_TIME_RE, ''))
     for (const t of times) {
-      lines.push({ t: Math.max(0, t - offset), text: words })
+      const l = { t: Math.max(0, t - offset), text: words }
+      // Only beside words: a line of silence has nothing to read or to mean.
+      if (words !== '') {
+        const ro = extra.ro.get(t)
+        const tr = extra.tr.get(t)
+        if (ro !== undefined && ro !== words) l.ro = ro
+        if (tr !== undefined && tr !== words) l.tr = tr
+      }
+      lines.push(l)
       if (lines.length > MAX_LINES) throw new LyricsError('over 2,000 lines')
     }
   }

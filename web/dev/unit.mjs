@@ -1243,6 +1243,8 @@ const grouped = (vs) => songs.groupVersions(vs).map((g) => g.map((i) => `${vs[i]
   const n = normLyrics({ kind: 'synced', lines: [{ t: 9000, text: 'b' }, { t: 3000.4, text: 'a' }, { t: -1, text: 'x' }, { t: 'no', text: 'y' }, { t: 9000, text: 'c' }] });
   check(n.lines.map((l) => `${l.t}:${l.text}`).join(',') === '3000:a,9000:b,9000:c', 'an answer made safe: sorted by time (equal times keep their order), times whole, bad lines out', JSON.stringify(n.lines));
   check(!normLyrics({ kind: 'instrumental' }) && !normLyrics({ kind: 'plain', text: '  ' }) && !normLyrics({ kind: 'synced', lines: [] }) && normLyrics({ kind: 'plain', text: 'riga' }).text === 'riga', 'no lyrics: an instrumental, an empty text, no lines');
+  const beside = normLyrics({ kind: 'synced', lines: [{ t: 1, text: 'a', ro: 'ei', tr: 'the a' }, { t: 2, text: 'b', ro: 7, tr: '  ' }] });
+  check(JSON.stringify(beside.lines) === JSON.stringify([{ t: 1, text: 'a', ro: 'ei', tr: 'the a' }, { t: 2, text: 'b' }]), 'beside a line: how it is read and what it means are kept, anything else is not', JSON.stringify(beside.lines));
   const many = normLyrics({ kind: 'synced', lines: Array.from({ length: 2500 }, (_, i) => ({ t: i, text: 'r' })) });
   check(many.lines.length === 2000, 'at most 2,000 lines are kept');
   const { lyricsColor } = await imp('js/color.js');

@@ -424,7 +424,16 @@ const OTHER_READERS = [
 
 test('lines for other readers ([x-romaji:...]) are no lyrics: the text is synced, who sings is not shown, and a plain text loses them', () => {
   assert.equal(isLrcText(OTHER_READERS), true, 'the lines of other readers do not count')
-  assert.deepEqual(parseLrc(OTHER_READERS).lines, [{ t: 1000, text: 'prima riga' }, { t: 2000, text: 'seconda riga' }, { t: 3000, text: 'terza' }])
+  assert.deepEqual(parseLrc(OTHER_READERS).lines, [
+    { t: 1000, text: 'prima riga', ro: 'dakara', tr: 'So' },
+    { t: 2000, text: 'seconda riga', ro: 'kimi', tr: 'you' },
+    { t: 3000, text: 'terza', ro: 'suki', tr: 'like' }
+  ], 'how a line is read and what it means stay beside it')
+  // Words that are not ASCII, a time no line has, base64 that is none, and an offset.
+  const b64 = (s) => Buffer.from(s, 'utf8').toString('base64')
+  const odd = ['[offset:500]', '[x-translation:1000:' + b64('perché no – 裸の勇者 🎵') + ']', '[x-translation:9999:' + b64('di nessuno') + ']', '[x-romaji:2000:!!!]', '[x-translation:2000:' + Buffer.from([0xff, 0x41]).toString('base64') + ']',
+    '[00:01.000]uno', '[00:02.000]due', '[00:03.000]tre'].join('\n')
+  assert.deepEqual(parseLrc(odd).lines, [{ t: 500, text: 'uno', tr: 'perché no – 裸の勇者 🎵' }, { t: 1500, text: 'due', tr: '\ufffdA' }, { t: 2500, text: 'tre' }])
   assert.equal(parsePlain('[x-romaji:1000:ZGFrYXJh]\nuna riga\n[x-translation:1000:U28=]\nun\'altra').text, 'una riga\nun\'altra')
   assert.equal(plainMisread('[x-romaji:1000:ZGFrYXJh]\nuna riga'), true)
   assert.equal(plainMisread('[00:01.000]v1:una riga'), true)
@@ -461,10 +470,10 @@ test('a text the older rules kept as plain, with the lines of other readers in i
   await app.jobsStarted
   await app.jobs.idle()
   assert.deepEqual([app.lyrics.entryOf(id).kind, app.lyrics.entryOf(id).from], ['synced', 'tag'])
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).lines.map((l) => l.text), ['prima riga', 'seconda riga', 'terza'])
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).lines.map((l) => [l.text, l.tr]), [['prima riga', 'So'], ['seconda riga', 'you'], ['terza', 'like']])
   assert.equal(app.lyrics.stats.tagsRead, 1, 'only the text that was misread')
   assert.equal(fs.readFileSync(path.join(dir, 'lyrics', plainId + '.json'), 'utf8'), plainBefore, 'a plain text that is plain stays')
-  assert.equal(fs.readFileSync(path.join(dir, 'lyrics', 'tag-rules'), 'utf8').trim(), '2')
+  assert.equal(fs.readFileSync(path.join(dir, 'lyrics', 'tag-rules'), 'utf8').trim(), '3')
   await waitFor(() => app.library.publicTrack(app.library.getTrack(id)).lyrics === 'synced', { what: 'the flag' })
   await app.close()
   // Checked once: the next start opens no text.

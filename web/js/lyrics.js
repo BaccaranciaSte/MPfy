@@ -54,7 +54,11 @@ export function normLyrics(d) {
       if (lines.length >= MAX_LINES) break;
       const t = Number(l && l.t);
       if (!Number.isFinite(t) || t < 0) continue;
-      lines.push({ t: Math.round(t), text: typeof l.text === 'string' ? l.text.slice(0, 2000) : '' });
+      const line = { t: Math.round(t), text: typeof l.text === 'string' ? l.text.slice(0, 2000) : '' };
+      // Beside a line, when the file had them: how it is read in Latin letters, what it means.
+      if (typeof l.ro === 'string' && l.ro.trim()) line.ro = l.ro.slice(0, 2000);
+      if (typeof l.tr === 'string' && l.tr.trim()) line.tr = l.tr.slice(0, 2000);
+      lines.push(line);
     }
     // The source sorts them; a stable sort keeps a copy from elsewhere right too.
     lines.sort((a, b) => a.t - b.t);

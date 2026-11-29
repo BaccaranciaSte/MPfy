@@ -762,6 +762,9 @@ a.meta-owner:hover { text-decoration: underline; }
 .lf-lines { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 24px 40vh; font-size: 26px; line-height: 1.28; }
 .lf-lines p + p { margin-top: 16px; }
 .lf-lines.is-still { font-size: 22px; }
+/* beside a line, when its file had them: how it is read in Latin letters, then what it means */
+.lf-lines .lyr-sub { display: block; margin-top: 3px; font-size: 15px; font-weight: 500; line-height: 1.3; opacity: .72; }
+.lf-lines .lyr-tr { font-size: 16px; opacity: .88; }
 .lf-lines.is-still p + p { margin-top: 10px; }
 /* the lines go on under the controls, fading out */
 .lf-lines { -webkit-mask-image: linear-gradient(#000 calc(100% - 64px), transparent); mask-image: linear-gradient(#000 calc(100% - 64px), transparent); }

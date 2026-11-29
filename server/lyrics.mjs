@@ -69,7 +69,8 @@ const KINDS = new Set(['synced', 'plain', 'instrumental'])
 const FROMS = new Set(['tag', 'lrc', 'lrclib'])
 // The rules that read a file's tags (lrc.mjs), counted: lyrics/tag-rules holds the number the
 // stored texts were checked against. 2: the lines of other readers ([x-romaji:...]) are no lyrics.
-const TAG_RULES = 2
+// 3: two of them are kept beside their line (how it is read, what it means).
+const TAG_RULES = 3
 const STATES = new Set(['found', 'none', 'failed', 'removed'])
 const KEY_RE = /^[0-9a-f]{16}$/
 const FILE_RE = /^([0-9a-f]{24})\.json$/
@@ -376,14 +377,20 @@ export class Lyrics {
     let n = 0
     for (const [id, e] of [...this.index.map]) {
       if (this._closed) return
-      if (e === null || e.from !== 'tag' || e.kind !== 'plain' || this.library.getTrack(id) === null) continue
-      try {
-        const kept = JSON.parse(await fs.promises.readFile(this.fileOf(id), 'utf8'))
-        if (plainMisread(kept.text)) {
-          this._reread.add(id)
-          todo.push(id)
-        }
-      } catch {}
+      if (e === null || e.from !== 'tag' || this.library.getTrack(id) === null) continue
+      if (e.kind === 'synced') {
+        // What a file says beside its lines is not in the text that was kept: only the file tells.
+        this._reread.add(id)
+        todo.push(id)
+      } else if (e.kind === 'plain') {
+        try {
+          const kept = JSON.parse(await fs.promises.readFile(this.fileOf(id), 'utf8'))
+          if (plainMisread(kept.text)) {
+            this._reread.add(id)
+            todo.push(id)
+          }
+        } catch {}
+      }
       if (++n % SCAN_BATCH === 0) await new Promise((resolve) => setImmediate(resolve))
     }
     if (this._reread.size === 0) this._rulesChecked()
@@ -994,12 +1001,14 @@ export class Lyrics {
         // A file that could not be read leaves it as it is, and the check due.
         const e = this.index.get(id)
         if (lyr === null) this._rulesSkipped = true
-        else if (now !== null && now.fileHash === t.fileHash && e !== null && e.from === 'tag' && e.kind === 'plain') {
+        else if (now !== null && now.fileHash === t.fileHash && e !== null && e.from === 'tag' && (e.kind === 'plain' || e.kind === 'synced')) {
           try {
-            this._putEntry(id, entry(lyr.kind, 'tag', e.key, e.lookup), lyr)
+            // A synced text is written again only when the file says more than was kept.
+            const more = e.kind === 'plain' || (lyr.kind === 'synced' && lyr.lines.some((l) => l.ro !== undefined || l.tr !== undefined))
+            if (more) this._putEntry(id, entry(lyr.kind, 'tag', e.key, e.lookup), lyr)
             this._reread.delete(id)
             this.stats.tagsRead++
-            this._flagChanged(id, false)
+            if (more) this._flagChanged(id, false)
           } catch (err) {
             this._rulesSkipped = true
             logError('lyrics of ' + id + ' not written: ' + err.message)

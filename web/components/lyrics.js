@@ -191,7 +191,12 @@ export function openLyricsFull(songId) {
     cancelAnimationFrame(anim);
     if (pick.synced) {
       lines.classList.remove('is-still');
-      ps = pick.lyr.lines.map((l) => h('p', { class: 'next', dataset: { t: String(l.t) } }, l.text));
+      ps = pick.lyr.lines.map((l) => {
+        const p = h('p', { class: 'next', dataset: { t: String(l.t) } }, l.text);
+        if (l.ro) p.append(h('span', { class: 'lyr-sub' }, l.ro));
+        if (l.tr) p.append(h('span', { class: 'lyr-sub lyr-tr' }, l.tr));
+        return p;
+      });
     } else {
       lines.classList.add('is-still');
       ps = plainLines(pick.lyr).map((l) => h('p', {}, l));
