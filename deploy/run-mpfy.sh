@@ -13,6 +13,10 @@ export MPFY_ADMIN_PORT=8092
 export MPFY_CARDS=/home/mpfy/cards
 # Card calls are limited to 2 at a time: 8 threads leave the rest for internal memory.
 export UV_THREADPOOL_SIZE=8
+# Room for the lighter versions of the whole library (about 9 MB a song for the three of them).
+# With the default 10 GB, past 1100 songs a new album pushed older ones out, and a song with none
+# left is sent as its original, many times heavier on mobile data.
+export MPFY_TRANSCODE_CAP_GB=20
 
 stamp() {
   date '+%Y-%m-%d %H:%M:%S'

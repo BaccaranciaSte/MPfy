@@ -276,7 +276,7 @@ while true; do node --max-old-space-size=160 server/index.mjs; sleep 10; done
   `<log>.replaced-<ms>` (never deleted) and the file read again. So a backup must be restored
   with its modification times kept, or the `.json` files deleted once the logs are trusted.
 - `transcodes/` holds the Opus versions (low 48, normal 96, high 160 kbps), made one at a time in
-  the background after each upload; it is capped at `MPFY_TRANSCODE_CAP_GB` (default 10), least
+  the background after each upload; it is capped at `MPFY_TRANSCODE_CAP_GB` (default 10, `run-mpfy.sh` asks for 20), least
   recently streamed first out. Deleting it is always safe: originals are never touched.
 - Uploads and background jobs keep a floor of free space on `/data`, which Android and every other
   app share: the larger of 2 GiB and 5% of the volume, or `MPFY_MIN_FREE_BYTES`. Below it uploads
