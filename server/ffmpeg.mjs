@@ -16,6 +16,21 @@ import { ToolRunner, ToolError } from './tools.mjs'
 const DEFAULT_TIMEOUT = 30 * 60 * 1000 // a 600 MB FLAC on the phone takes a while
 const PROBE_TIMEOUT = 15000
 
+// No picture larger than this is ever decoded, whatever file it sits in (a cover inside a song,
+// a picture sent as a cover): ffmpeg would hold all of it in memory. The same number as
+// MAX_COVER_PIXELS in media.mjs, which reads a picture's size before ffmpeg is even started.
+export const MAX_PIXELS = 64 * 1000 * 1000
+
+/** `args` with the pixel cap before every input. */
+export function withPixelCap (args) {
+  const out = []
+  for (const a of args) {
+    if (a === '-i') out.push('-max_pixels', String(MAX_PIXELS))
+    out.push(a)
+  }
+  return out
+}
+
 export { ToolError as FfmpegError }
 
 export class FfmpegRunner extends ToolRunner {
@@ -27,6 +42,10 @@ export class FfmpegRunner extends ToolRunner {
    */
   constructor ({ command = 'ffmpeg', nice = process.platform === 'linux', timeoutMs = DEFAULT_TIMEOUT } = {}) {
     super({ command, label: 'ffmpeg', nice, timeoutMs })
+  }
+
+  _spawnArgs (args, opts) {
+    return super._spawnArgs(withPixelCap(args), opts)
   }
 
   /**

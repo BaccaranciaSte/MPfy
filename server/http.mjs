@@ -41,6 +41,8 @@ const IMMUTABLE = 'private, max-age=31536000, immutable'
 // version may follow.
 const SIZE_FALLBACK_CACHE = 'private, max-age=600'
 const MAX_CUSTOM_COVER = 8 * 1024 * 1024
+// A release asks with one verifier of 64 hex: nothing larger is read from a guest.
+const RELEASE_BODY = 1024
 const BODY_CACHE = 16
 const BODY_CACHE_BYTES = 32 * 1024 * 1024
 const JSON_TYPE = 'application/json; charset=utf-8'
@@ -1550,9 +1552,10 @@ export function createApiHandler (ctx) {
       return sendJson(req, res, 200, params)
     }
     if (n === 4 && seg[3] === 'release' && method === 'POST') {
-      const body = await readJsonObject(req)
-      if (typeof body.verifier !== 'string' || !/^[0-9a-f]{64}$/.test(body.verifier)) throw new HttpError(400, 'Verifica non valida')
+      // Before the body: a guest may send this, and names that are no names need no reading.
       if (!isProfileId(profileId) || !isPublicKey(device)) throw apiError('no_recovery')
+      const body = await readJsonObject(req, RELEASE_BODY)
+      if (typeof body.verifier !== 'string' || !/^[0-9a-f]{64}$/.test(body.verifier)) throw new HttpError(400, 'Verifica non valida')
       const r = recovery.release(profileId, device, Buffer.from(body.verifier, 'hex'))
       if (r.missing) throw apiError('no_recovery')
       if (r.locked) throw apiError('locked', { retryAt: r.retryAt })

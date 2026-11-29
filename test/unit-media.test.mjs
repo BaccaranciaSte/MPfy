@@ -10,7 +10,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createMPfy } from '../server/app.mjs'
-import { FfmpegRunner, transcodeArgs, coverArgs } from '../server/ffmpeg.mjs'
+import { FfmpegRunner, transcodeArgs, coverArgs, withPixelCap } from '../server/ffmpeg.mjs'
 import { fallbackOrder, isSkipped } from '../server/jobs.mjs'
 import { saveCoverBytes, coverHashParts } from '../server/media.mjs'
 import { makeWav, makeMp3, fakePng, tmpDir, cleanup, request, json, fakeFfmpeg, waitFor, shardPath, treeFiles } from './helpers.mjs'
@@ -70,7 +70,7 @@ test('ffmpeg: exact arguments; nice -n 19 on Linux; a .mjs command runs with Nod
   const args = transcodeArgs('/in.flac', 160, '/tmp/out.part')
   assert.deepEqual(args, ['-nostdin', '-v', 'error', '-i', '/in.flac', '-map', '0:a:0', '-vn', '-c:a', 'libopus', '-b:a', '160k', '-vbr', 'on', '-compression_level', '5', '-f', 'ogg', '/tmp/out.part'])
   assert.equal(new FfmpegRunner({ command: 'ffmpeg', nice: true }).commandLine(args),
-    'nice -n 19 ffmpeg -nostdin -v error -i /in.flac -map 0:a:0 -vn -c:a libopus -b:a 160k -vbr on -compression_level 5 -f ogg /tmp/out.part')
+    'nice -n 19 ffmpeg -nostdin -v error -max_pixels 64000000 -i /in.flac -map 0:a:0 -vn -c:a libopus -b:a 160k -vbr on -compression_level 5 -f ogg /tmp/out.part')
   assert.match(new FfmpegRunner({ command: 'ffmpeg', nice: false }).commandLine(args), /^ffmpeg -nostdin /)
   assert.equal(new FfmpegRunner({ command: 'ffmpeg' }).nice, process.platform === 'linux')
   const viaNode = new FfmpegRunner({ command: '/x/fake.mjs', nice: true }).commandLine(['-version'])
@@ -99,7 +99,7 @@ test('after an upload: covers first, then high, normal, low; ONE job at a time; 
   // Exact transcode arguments, into tmp/, from the original in library/.
   const high = calls[6].args
   const out = high[high.length - 1]
-  assert.deepEqual(high.slice(0, -1), transcodeArgs(shardPath(dir, 'library', wav.id + '.wav'), 160, 'X').slice(0, -1))
+  assert.deepEqual(high.slice(0, -1), withPixelCap(transcodeArgs(shardPath(dir, 'library', wav.id + '.wav'), 160, 'X')).slice(0, -1), 'as built, with the pixel cap before the input')
   assert.equal(path.dirname(out), path.join(dir, 'tmp'))
   const smallCover = calls[0].args
   assert.equal(smallCover[smallCover.indexOf('-i') + 1], path.join(dir, 'covers', idOf(png) + '.png'))
@@ -325,7 +325,7 @@ test('failures: logged with the command, not retried at once; garbage output ref
   await app.jobs.idle()
   const line = logged.find((l) => l.includes('ffmpeg failed'))
   assert.ok(line, 'the failure is logged: ' + logged.join(' | '))
-  assert.match(line, /command: .*fake-ffmpeg\.mjs'? -nostdin -v error -i .* -c:a libopus -b:a 96k -vbr on -compression_level 5 -f ogg /)
+  assert.match(line, /command: .*fake-ffmpeg\.mjs'? -nostdin -v error -max_pixels 64000000 -i .* -c:a libopus -b:a 96k -vbr on -compression_level 5 -f ogg /)
   assert.match(line, /failing on purpose/, 'with ffmpeg stderr')
   assert.equal(app.jobs.stats.failed, 1)
   const n = jobCalls(fake).length

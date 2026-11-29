@@ -671,7 +671,7 @@ test('null test: a lossless file decoded from a lossy one is only a bigger copy 
   assert.deepEqual(filesOf(kept.id), [kept.id + '.aac'])
   const pairs = decodes(ff, 2)
   assert.equal(pairs.length, 2, 'both decoded once')
-  assert.deepEqual(pairs.map((c) => c.args.slice(9, 13)), [['-ss', '0', '-t', '30'], ['-ss', '0', '-t', '30']], 'the same span of both')
+  assert.deepEqual(pairs.map((c) => c.args.slice(c.args.indexOf('-ss'), c.args.indexOf('-ss') + 4)), [['-ss', '0', '-t', '30'], ['-ss', '0', '-t', '30']], 'the same span of both')
   assert.equal(pairs[1].args[pairs[1].args.indexOf('-i') + 1], app.library.trackPath(app.library.getTrack(kept.id)), 'the upload first, then the kept file')
 
   // The copy first: alone it looks genuine; its original replaces it.

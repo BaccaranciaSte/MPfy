@@ -140,4 +140,11 @@ test('recovery over HTTP: 429 locked with retryAt', async (t) => {
   assert.ok(body(r).retryAt > Date.now() + 59 * 60000)
   r = await guest.call('POST', '/api/recovery/' + p.id + '/' + phone.key + '/release', { body: { verifier: s.verifier } })
   assert.equal(r.status, 429)
+
+  // A guest's release is one verifier: nothing larger is read, and names that are no names are
+  // answered before any body.
+  r = await guest.call('POST', '/api/recovery/' + p.id + '/' + phone.key + '/release', { body: { verifier: s.verifier, pad: 'x'.repeat(2000) } })
+  assert.equal(r.status, 413)
+  r = await guest.call('POST', '/api/recovery/' + p.id + '/nokey/release', { body: { verifier: s.verifier, pad: 'x'.repeat(2000) } })
+  assert.equal(body(r).code, 'no_recovery', 'the names are checked first')
 })
