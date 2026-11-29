@@ -46,7 +46,7 @@ import path from 'node:path'
 import { isTrackId } from './ids.mjs'
 import { readAudio, UNKNOWN_ARTIST, UNKNOWN_ALBUM } from './media.mjs'
 import { Journal } from './journal.mjs'
-import { parseLrc, parsePlain, parseLyricsText, lyricsFromTags, LyricsError } from './lrc.mjs'
+import { parseLrc, parsePlain, parseLyricsText, lyricsFromTags, plainMisread, LyricsError } from './lrc.mjs'
 import { ensureDir, writeAtomicSync, unlinkQuiet, log, logError } from './util.mjs'
 
 export const LRCLIB_URL = 'https://lrclib.net'
@@ -67,6 +67,9 @@ const SCAN_BATCH = 2000
 const MAX_TIMER = 2 ** 31 - 1
 const KINDS = new Set(['synced', 'plain', 'instrumental'])
 const FROMS = new Set(['tag', 'lrc', 'lrclib'])
+// The rules that read a file's tags (lrc.mjs), counted: lyrics/tag-rules holds the number the
+// stored texts were checked against. 2: the lines of other readers ([x-romaji:...]) are no lyrics.
+const TAG_RULES = 2
 const STATES = new Set(['found', 'none', 'failed', 'removed'])
 const KEY_RE = /^[0-9a-f]{16}$/
 const FILE_RE = /^([0-9a-f]{24})\.json$/
@@ -270,9 +273,14 @@ export class Lyrics {
     this._publishTimer = null
     this._lastPublish = Date.now()
 
-    // The tags job: the tracks from before with no entry.
+    // The tags job: the tracks from before with no entry, and those whose text from the tags
+    // was kept by older rules in a way today's would not (read again from the file).
     this._tagsTodo = []
     this._tagsAt = 0
+    this._reread = new Set()
+    this._rulesFile = path.join(this.dir, 'tag-rules')
+    this._rulesDue = false
+    this._rulesSkipped = false
 
     this._uploads = new IdQueue()
     this._library = new IdQueue()
@@ -357,6 +365,43 @@ export class Lyrics {
     return this._scanning
   }
 
+  // Once for each change of the rules: the plain texts that came from tags are looked at, and
+  // those today's rules read differently are queued to be read again from their files.
+  async _misread (todo) {
+    let checked = 0
+    try {
+      checked = Number((await fs.promises.readFile(this._rulesFile, 'utf8')).trim()) || 0
+    } catch {}
+    if (checked >= TAG_RULES) return
+    let n = 0
+    for (const [id, e] of [...this.index.map]) {
+      if (this._closed) return
+      if (e === null || e.from !== 'tag' || e.kind !== 'plain' || this.library.getTrack(id) === null) continue
+      try {
+        const kept = JSON.parse(await fs.promises.readFile(this.fileOf(id), 'utf8'))
+        if (plainMisread(kept.text)) {
+          this._reread.add(id)
+          todo.push(id)
+        }
+      } catch {}
+      if (++n % SCAN_BATCH === 0) await new Promise((resolve) => setImmediate(resolve))
+    }
+    if (this._reread.size === 0) this._rulesChecked()
+    else {
+      this._rulesDue = true
+      log('lyrics: ' + this._reread.size + ' text(s) kept by older rules are read again from their files')
+    }
+  }
+
+  _rulesChecked () {
+    this._rulesDue = false
+    try {
+      writeAtomicSync(this._rulesFile, String(TAG_RULES) + '\n')
+    } catch (err) {
+      logError('lyrics: tag-rules not written: ' + err.message)
+    }
+  }
+
   _timer (fn, ms) {
     const timer = setTimeout(() => {
       this._timers.delete(timer)
@@ -407,6 +452,8 @@ export class Lyrics {
       else if (name.endsWith('.json.tmp')) unlinkQuiet(path.join(this.dir, name))
       if (++n % SCAN_BATCH === 0) await new Promise((resolve) => setImmediate(resolve))
     }
+    if (this._closed) return
+    await this._misread(todo)
     if (this._closed) return
     if (todo.length > 0) {
       this._tagsTodo = todo
@@ -927,7 +974,10 @@ export class Lyrics {
       const id = this._tagsTodo[this._tagsAt++]
       const t = this.library.getTrack(id)
       // Its original on a memory card that is away: read when it is back.
-      if (t === null || this.index.get(id) !== null || !this.library.originalReady(t)) continue
+      const again = this._reread.has(id)
+      // An original away is read when it is back: the check of the rules stays due until then.
+      if (t !== null && again && !this.library.originalReady(t)) this._rulesSkipped = true
+      if (t === null || (this.index.get(id) !== null && !again) || !this.library.originalReady(t)) continue
       let lyr = null
       current(id)
       try {
@@ -939,6 +989,25 @@ export class Lyrics {
         current(null)
       }
       const now = this.library.getTrack(id)
+      if (again) {
+        // Still the text the older rules kept, and the file read: what today's rules make of it.
+        // A file that could not be read leaves it as it is, and the check due.
+        const e = this.index.get(id)
+        if (lyr === null) this._rulesSkipped = true
+        else if (now !== null && now.fileHash === t.fileHash && e !== null && e.from === 'tag' && e.kind === 'plain') {
+          try {
+            this._putEntry(id, entry(lyr.kind, 'tag', e.key, e.lookup), lyr)
+            this._reread.delete(id)
+            this.stats.tagsRead++
+            this._flagChanged(id, false)
+          } catch (err) {
+            this._rulesSkipped = true
+            logError('lyrics of ' + id + ' not written: ' + err.message)
+          }
+        } else this._reread.delete(id)
+        await new Promise((resolve) => setImmediate(resolve))
+        continue
+      }
       // Replaced meanwhile: the new file's tags came with it.
       if (now !== null && now.fileHash === t.fileHash && this.index.get(id) === null) {
         try {
@@ -956,6 +1025,7 @@ export class Lyrics {
     }
     this._tagsTodo = []
     this._tagsAt = 0
+    if (this._rulesDue && !this._rulesSkipped) this._rulesChecked()
     if (this._running === null && this.queued === 0) this._fillOver()
     return true
   }

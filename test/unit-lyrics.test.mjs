@@ -13,7 +13,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { parseFile } from 'music-metadata'
 import { createMPfy, SERVER_VERSION } from '../server/app.mjs'
-import { parseLrc, parsePlain, parseLyricsText, isLrcText, hasTimeTag, lyricsFromTags, LyricsError, MAX_LINES, MAX_LINE, MAX_LYRICS_BYTES } from '../server/lrc.mjs'
+import { parseLrc, parsePlain, parseLyricsText, isLrcText, hasTimeTag, lyricsFromTags, plainMisread, LyricsError, MAX_LINES, MAX_LINE, MAX_LYRICS_BYTES } from '../server/lrc.mjs'
 import { Lyrics, keyOf, queryOf, retryAfterMs, MISS_RETRY_MS, PACE_MS, PUBLISH_MS, MAX_TRIES, RETRY_BASE_MS, BACKOFF, FILL_DELAY_MS, MAX_RETRY_AFTER_MS } from '../server/lyrics.mjs'
 import { Journal } from '../server/journal.mjs'
 import { UNKNOWN_ALBUM } from '../server/media.mjs'
@@ -410,6 +410,70 @@ test('the first start of a source with tracks from before: a media job reads the
   assert.equal(again.app.lyrics.stats.tagsRead, 0)
 })
 
+// A file as some tools tag it: the header, lines for their own readers (more of them than
+// lines to sing), then the lines with who sings and a time on every word.
+const OTHER_READERS = [
+  '[ti:Canzone]', '[by:qualcuno]', '',
+  '[x-romaji:1000:ZGFrYXJh]', '[x-translation:1000:U28=]',
+  '[x-romaji:2000:a2ltaQ==]', '[x-translation:2000:eW91]',
+  '[x-romaji:3000:c3VraQ==]', '[x-translation:3000:bGlrZQ==]',
+  '[00:01.000]v1:<00:01.000>prima <00:01.500>riga<00:01.900>',
+  '[00:02.000]v2:<00:02.000>seconda riga<00:02.900>',
+  '[00:03.000]bg:<00:03.000>terza<00:03.900>'
+].join('\n')
+
+test('lines for other readers ([x-romaji:...]) are no lyrics: the text is synced, who sings is not shown, and a plain text loses them', () => {
+  assert.equal(isLrcText(OTHER_READERS), true, 'the lines of other readers do not count')
+  assert.deepEqual(parseLrc(OTHER_READERS).lines, [{ t: 1000, text: 'prima riga' }, { t: 2000, text: 'seconda riga' }, { t: 3000, text: 'terza' }])
+  assert.equal(parsePlain('[x-romaji:1000:ZGFrYXJh]\nuna riga\n[x-translation:1000:U28=]\nun\'altra').text, 'una riga\nun\'altra')
+  assert.equal(plainMisread('[x-romaji:1000:ZGFrYXJh]\nuna riga'), true)
+  assert.equal(plainMisread('[00:01.000]v1:una riga'), true)
+  assert.equal(plainMisread('una riga\n[coro]\nun\'altra'), false, 'a plain text with a word in brackets is as it should be')
+})
+
+test('a text the older rules kept as plain, with the lines of other readers in it, is read again from its file at the next start, once', async (t) => {
+  const c = cleanup(t)
+  const dir = c.dir(tmpDir())
+  const ownerProfile = makeProfile()
+  let id, plainId
+  {
+    const { app, owner } = await start(t, { dataDir: dir, ownerProfile })
+    const up = await upload(owner, 'altri.mp3', mp3('Altri lettori', [usltFrame(OTHER_READERS)]))
+    id = up.id
+    assert.equal(up.lyrics, 'synced', 'an upload of today is read by today\'s rules')
+    plainId = (await upload(owner, 'piano.mp3', mp3('Piano', [usltFrame(PLAIN)]))).id
+    await app.close()
+  }
+  // As the older rules left it: the whole tag kept as a plain text, and no word of the check.
+  const file = path.join(dir, 'lyrics', id + '.json')
+  const old = { kind: 'plain', text: OTHER_READERS.split('\n').slice(3).join('\n') }
+  fs.writeFileSync(file, JSON.stringify(old))
+  const index = path.join(dir, 'lyrics', 'index.ndjson')
+  const line = fs.readFileSync(index, 'utf8').split('\n').filter((l) => l.includes(id)).pop()
+  const entry = JSON.parse(line)
+  entry[1].kind = 'plain'
+  fs.appendFileSync(index, JSON.stringify(entry) + '\n')
+  fs.rmSync(path.join(dir, 'lyrics', 'tag-rules'), { force: true })
+  const plainBefore = fs.readFileSync(path.join(dir, 'lyrics', plainId + '.json'), 'utf8')
+
+  const { app } = await start(t, { dataDir: dir, ownerProfile })
+  assert.equal(app.lyrics.entryOf(id).kind, 'plain', 'as it was kept')
+  await app.jobsStarted
+  await app.jobs.idle()
+  assert.deepEqual([app.lyrics.entryOf(id).kind, app.lyrics.entryOf(id).from], ['synced', 'tag'])
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).lines.map((l) => l.text), ['prima riga', 'seconda riga', 'terza'])
+  assert.equal(app.lyrics.stats.tagsRead, 1, 'only the text that was misread')
+  assert.equal(fs.readFileSync(path.join(dir, 'lyrics', plainId + '.json'), 'utf8'), plainBefore, 'a plain text that is plain stays')
+  assert.equal(fs.readFileSync(path.join(dir, 'lyrics', 'tag-rules'), 'utf8').trim(), '2')
+  await waitFor(() => app.library.publicTrack(app.library.getTrack(id)).lyrics === 'synced', { what: 'the flag' })
+  await app.close()
+  // Checked once: the next start opens no text.
+  const again = await start(t, { dataDir: dir, ownerProfile })
+  await again.app.jobsStarted
+  await again.app.jobs.idle()
+  assert.equal(again.app.lyrics.stats.tagsRead, 0)
+})
+
 // ------------------------------------------------------------ the journal
 
 test('journal: one line per change, the last wins at replay, a cut last line dropped, a bad line skipped, compaction when dead lines pass the live ones', async (t) => {
@@ -768,6 +832,6 @@ test('start: the texts of a big library are looked at a batch at a time, the eve
   setImmediate(probe)
   await ly.start()
   probing = false
-  assert.equal(fs.readdirSync(folder).length, 0)
+  assert.deepEqual(fs.readdirSync(folder), ['tag-rules'], 'only the word that the texts were checked against the rules')
   assert.ok(seen.some((n) => n > 0 && n < N), 'texts left at each turn: ' + [...new Set(seen)].join(','))
 })

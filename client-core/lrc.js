@@ -32,8 +32,12 @@ export class LyricsError extends Error {}
 const TAG_RE = /^\[([^\]\n]*)\]/
 const TIME_RE = /^(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?$/
 const OFFSET_RE = /^offset\s*:\s*([+-]?\d{1,9})\s*$/i
-// A tag line of the LRC header, left out of a plain text too.
-const META_LINE_RE = /^\[(?:ar|ti|al|au|by|re|ve|length|offset|id|#)\s*:[^\]]*\]$/i
+// A tag line of the LRC header, left out of a plain text too. Also the lines some tools add for
+// their own readers ([x-romaji:14899:<base64>], [x-translation:...]): they are no lyrics, and a
+// file may carry more of them than lines to sing.
+const META_LINE_RE = /^\[(?:ar|ti|al|au|by|re|ve|length|offset|id|#|x-[a-z0-9_-]+)\s*:[^\]]*\]$/i
+// Who sings a line, written after its time by the same tools ([00:14.899]v1:..., bg:): not shown.
+const VOICE_RE = /^(?:v\d{1,2}|bg)\s*:\s*/i
 const WORD_TIME_RE = /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ufeff]/g
 
@@ -118,11 +122,23 @@ export function isLrcText (text) {
   let timed = 0
   let full = 0
   for (const line of String(text).replace(/\r\n?/g, '\n').split('\n')) {
-    if (line.trim() === '') continue
+    if (line.trim() === '' || META_LINE_RE.test(line.trim())) continue
     full++
     if (leadingTags(line).times.length > 0) timed++
   }
   return timed >= 3 && timed * 2 > full
+}
+
+/**
+ * Was a text kept as plain lyrics one that today's rules read differently: lines with a time, or
+ * the lines of other readers ([x-...])? Such a text came from a file's tags before these rules.
+ */
+export function plainMisread (text) {
+  if (typeof text !== 'string') return false
+  for (const line of text.split('\n')) {
+    if (META_LINE_RE.test(line.trim()) || leadingTags(line).times.length > 0) return true
+  }
+  return false
 }
 
 /** LRC to { kind: 'synced', lines: [{ t, text }] }. Throws LyricsError. */
@@ -137,7 +153,7 @@ export function parseLrc (text) {
   }
   const lines = []
   for (const { times, rest } of parsed) {
-    const words = cleanText(rest.replace(WORD_TIME_RE, ''))
+    const words = cleanText(rest.replace(VOICE_RE, '').replace(WORD_TIME_RE, ''))
     for (const t of times) {
       lines.push({ t: Math.max(0, t - offset), text: words })
       if (lines.length > MAX_LINES) throw new LyricsError('over 2,000 lines')
