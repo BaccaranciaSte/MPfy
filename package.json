@@ -1,6 +1,6 @@
 {
   "name": "mpfy",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "private": true,
   "description": "MPfy: personal music player, served by phones or servers and reached over HyperDHT",
   "type": "module",
