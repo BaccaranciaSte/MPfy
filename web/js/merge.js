@@ -152,7 +152,7 @@ function lowerBy(arr, k, key) {
 /**
  * host: { order() -> source ids in order, tracksOf(sid) -> the shown tracks (in the source's
  * order), trackOf(sid, id), seqOf(sid, id) -> the track's place in its source (rising along it),
- * coversOf(sid) -> { track, album } custom covers, kept() -> tracks of removed sources still kept
+ * coversOf(sid) -> { track, album, artist } custom covers, kept() -> tracks of removed sources still kept
  * (each with _src) }.
  */
 export class Union {
@@ -313,7 +313,8 @@ export class Union {
 
   /**
    * dirty: { tracks: [[sid, id]] versions that may have changed, trackCovers: [[sid, id]] custom
-   * track covers that moved, albumCovers: album ids whose custom cover moved }. compareNow: compare
+   * track covers that moved, albumCovers: album ids whose custom cover moved, artistCovers: artist
+   * ids whose picture moved }. compareNow: compare
    * at most this many new versions now (the rest waits for compareSome, shown apart meanwhile).
    */
   patch(dirty, { compareNow = 64 } = {}) {
@@ -379,7 +380,7 @@ export class Union {
       const r = this.recs.get(vkOf(sid, id));
       if (r && r.song) touchSongs.add(r.song);
     }
-    this._regroup(seeds, oldSongs, touchSongs, new Set(dirty.albumCovers || []));
+    this._regroup(seeds, oldSongs, touchSongs, new Set(dirty.albumCovers || []), dirty.artistCovers || []);
   }
 
   /** Compares up to ms milliseconds of versions not compared yet (the newest first); true when some remain. */
@@ -412,7 +413,7 @@ export class Union {
     return this.queue.length > 0;
   }
 
-  _regroup(seeds, oldSongs, touchSongs, albumCovers) {
+  _regroup(seeds, oldSongs, touchSongs, albumCovers, artistCovers = []) {
     const g = this.graph;
     // Everything joined to what moved, and every song any of it was in.
     const comp = new Set();
@@ -450,6 +451,7 @@ export class Union {
     }
     const albums = new Set(albumCovers);
     const artists = new Set();
+    for (const id of artistCovers) if (this.artistRecs.has(id)) artists.add(id);
     for (const s of leaving) this._leave(s, albums, artists);
     const came = fresh.map((grp) => this._song(grp));
     for (const s of came) this._place(s);
@@ -651,6 +653,7 @@ export class Union {
     if (!rec || !rec.members.length) {
       this.artistRecs.delete(id);
       d.artists.delete(id);
+      this._setContrib(`3|${id}`, null);
       return;
     }
     const ar = { id, name: rec.name, trackIds: [], albumIds: [], cover: null, coverId: null, addedAt: 0 };
@@ -665,7 +668,19 @@ export class Union {
       ar.addedAt = Math.max(ar.addedAt, t.addedAt || 0);
     }
     ar.albumIds.sort((a, b) => (d.albums.get(b).year || 0) - (d.albums.get(a).year || 0) || cmpText(d.albums.get(a).name, d.albums.get(b).name));
-    ar.cover = ar.albumIds.map((x) => d.albums.get(x).cover).find(Boolean) || null;
+    // The artist's own picture (the first source in order that has one), else the cover of its newest album.
+    let photo = null;
+    for (const sid of this.order) {
+      const c = this.host.coversOf(sid)?.artist?.[id];
+      if (c && (c.large || c.small)) {
+        photo = { c, sid };
+        break;
+      }
+    }
+    if (photo) this._setContrib(`3|${id}`, { ids: [photo.c.large, photo.c.small], sid: photo.sid, k0: 1, k1: this.gkOf.get(rec.members[0]), k2: 0 });
+    else this._setContrib(`3|${id}`, null);
+    ar.photo = !!photo;
+    ar.cover = photo ? { id: photo.c.large || photo.c.small, small: photo.c.small || photo.c.large } : ar.albumIds.map((x) => d.albums.get(x).cover).find(Boolean) || null;
     ar.coverId = ar.cover?.small || null;
     ar.sortName = rec.members.map((s) => s.sort && s.sort.artist).find(Boolean) || null;
     d.artists.set(id, ar);

@@ -1387,6 +1387,43 @@ const grouped = (vs) => songs.groupVersions(vs).map((g) => g.map((i) => `${vs[i]
       while (u.compareSome(50));
       check(u.d.tracks.get(B)?.id === LOC4, 'and when that song goes too, to the next one carrying it', String(u.d.tracks.get(B)?.id));
     }
+    {
+      // An artist's own picture: the first source in order that has one, else the cover of its
+      // newest album as before; it comes and goes in a change, with no whole merge.
+      const { Union, fnvId } = await imp('js/merge.js');
+      const P = hex(0x21);
+      const Q = hex(0x22);
+      const cov = (c) => c.repeat(24);
+      const libs = new Map([[R, [tr(P, { artist: 'Con Foto', albumArtist: 'Con Foto', coverId: cov('a') }), tr(Q, { artist: 'Senza Foto', albumArtist: 'Senza Foto', coverId: cov('b') })]]]);
+      const covers = { track: {}, album: {}, artist: {} };
+      const host = { order: () => [R], tracksOf: (sid) => libs.get(sid), trackOf: (sid, id) => libs.get(sid).find((t) => t.id === id), seqOf: (sid, id) => libs.get(sid).findIndex((t) => t.id === id) + 1, coversOf: () => covers, kept: () => [] };
+      const u = new Union(host);
+      u.wholeNow();
+      while (u.compareSome(50));
+      const id = fnvId('Con Foto');
+      const other = fnvId('Senza Foto');
+      const before = { cover: u.d.artists.get(id)?.cover?.id, photo: u.d.artists.get(id)?.photo };
+      u.takeChanged();
+      covers.artist[id] = { small: cov('d'), large: cov('e') };
+      u.patch({ artistCovers: new Set([id]) });
+      const c = u.takeChanged();
+      const ar = u.d.artists.get(id);
+      const ref = new Union(host);
+      ref.wholeNow();
+      const got = { before, cover: ar?.cover, coverId: ar?.coverId, photo: ar?.photo, told: c.artists.has(id), src: u.d.coverSrc.get(cov('e')), other: u.d.artists.get(other)?.cover?.id, otherPhoto: u.d.artists.get(other)?.photo, whole: ref.d.artists.get(id)?.cover?.id };
+      check(
+        before.cover === cov('a') && before.photo === false && ar.cover.id === cov('e') && ar.cover.small === cov('d') && ar.coverId === cov('d') && ar.photo === true && got.told && got.src?.[0] === R && got.other === cov('b') && got.otherPhoto === false && got.whole === cov('e'),
+        "an artist's picture: shown in place of its album's cover as soon as the source sends it, the other artists keep their covers",
+        JSON.stringify(got)
+      );
+      delete covers.artist[id];
+      u.patch({ artistCovers: new Set([id]) });
+      check(u.d.artists.get(id)?.cover?.id === cov('a') && u.d.artists.get(id)?.photo === false && !u.d.coverSrc.has(cov('e')), "an artist's picture taken away: the album's cover again", JSON.stringify(u.d.artists.get(id)?.cover));
+      // A picture of an artist the library does not hold is nothing to draw.
+      covers.artist[fnvId('Nessuno')] = { small: cov('f'), large: cov('f') };
+      u.patch({ artistCovers: new Set([fnvId('Nessuno')]) });
+      check(!u.d.artists.has(fnvId('Nessuno')) && !u.d.coverSrc.has(cov('f')), "a picture of an artist with no song here draws nothing");
+    }
     check(store.principalId === '0000', 'the home: the phone while it holds the data (principalId 0000)', String(store.principalId));
     check(store.isLiked(LOC2), 'the old like shows on the retagged song');
     reqs.length = 0;

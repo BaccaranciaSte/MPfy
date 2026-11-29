@@ -41,14 +41,18 @@ export const DETAILS_URLS = Object.freeze({
   musicbrainz: 'https://musicbrainz.org',
   caa: 'https://coverartarchive.org',
   // An artist's genres when MusicBrainz has none: the Wikidata item it links the artist to (CC0).
-  wikidata: 'https://www.wikidata.org'
+  wikidata: 'https://www.wikidata.org',
+  // An artist's picture: the file that Wikidata item names as its image (artist-photos.mjs).
+  commons: 'https://commons.wikimedia.org'
 })
 // At least this long between two request starts, per service (ms).
-export const PACE = Object.freeze({ acoustid: 334, musicbrainz: 1000, caa: 1000, wikidata: 1000 })
+export const PACE = Object.freeze({ acoustid: 334, musicbrainz: 1000, caa: 1000, wikidata: 1000, commons: 1000 })
 export const PRIORITY = { UPLOAD: 0, BACKGROUND: 1 }
 
 const REQUEST_TIMEOUT = 20000
-const BODY_CAP = { acoustid: 1024 * 1024, musicbrainz: 4 * 1024 * 1024, caa: MAX_COVER_BYTES, wikidata: 4 * 1024 * 1024 }
+const BODY_CAP = { acoustid: 1024 * 1024, musicbrainz: 4 * 1024 * 1024, caa: MAX_COVER_BYTES, wikidata: 4 * 1024 * 1024, commons: MAX_COVER_BYTES }
+// The services that answer with a picture: one over the cap is no picture, not a failure.
+const IMAGE_SERVICES = new Set(['caa', 'commons'])
 const BACKOFF = [5000, 10000, 20000, 40000, 60000]
 const THROTTLED_FAIL = 3
 const FILL_DELAY_MS = 60000
@@ -570,10 +574,10 @@ export function chooseFromSearch (answer, hints, ms) {
 
 // ------------------------------------------------------------------- HTTP
 
-class LookupFailed extends Error {}
-class Stopped extends Error {}
+export class LookupFailed extends Error {}
+export class Stopped extends Error {}
 // Not even the first request of a lookup got an answer: the network, not the track.
-class Offline extends Error {}
+export class Offline extends Error {}
 
 // One per service: a request starts at least `interval` ms after the previous
 // one started AND after its answer came (so the service sees them that far
@@ -628,7 +632,7 @@ async function readCapped (res, cap) {
   return Buffer.concat(chunks, total)
 }
 
-function parseJson (buf) {
+export function parseJson (buf) {
   try {
     return JSON.parse(buf.toString('utf8'))
   } catch {
@@ -674,9 +678,10 @@ export class Details {
     this._rgGenres = new Map()
     this._artistGenres = new Map()
     this._artistByName = new Map() // norm(name) -> the MusicBrainz artist ids it answers to
+    this._artistHomonyms = new Map() // norm(name) -> how many artists of the answer carry it, whatever their score
     this._wdLabels = new Map() // a Wikidata genre item -> its English name, or null
     this.file = path.join(path.resolve(dataDir), 'details.json')
-    this.pacers = { acoustid: new Pacer(pace.acoustid, backoff), musicbrainz: new Pacer(pace.musicbrainz, backoff), caa: new Pacer(pace.caa, backoff), wikidata: new Pacer(pace.wikidata === undefined ? PACE.wikidata : pace.wikidata, backoff) }
+    this.pacers = { acoustid: new Pacer(pace.acoustid, backoff), musicbrainz: new Pacer(pace.musicbrainz, backoff), caa: new Pacer(pace.caa, backoff), wikidata: new Pacer(pace.wikidata === undefined ? PACE.wikidata : pace.wikidata, backoff), commons: new Pacer(pace.commons === undefined ? PACE.commons : pace.commons, backoff) }
     this.stats = { requests: 0, lookups: 0 }
 
     this._caa = new Map() // release mbid -> { coverId, at }
@@ -1216,10 +1221,15 @@ export class Details {
       const answer = await this._mb('/ws/2/artist?query=' + encodeURIComponent(any) + '&fmt=json&limit=5', ctx)
       const list = answer && Array.isArray(answer.artists) ? answer.artists : []
       const same = (x) => typeof x === 'string' && norm(x) === key
-      const hits = list.filter((a) => a && typeof a.id === 'string' && !(typeof a.score === 'number' && a.score < 95) && (same(a.name) || same(a['sort-name']) || (Array.isArray(a.aliases) && a.aliases.some((x) => x && same(x.name)))))
+      const named = list.filter((a) => a && typeof a.id === 'string' && (same(a.name) || same(a['sort-name']) || (Array.isArray(a.aliases) && a.aliases.some((x) => x && same(x.name)))))
+      const hits = named.filter((a) => !(typeof a.score === 'number' && a.score < 95))
       ids = [...new Set(hits.map((a) => a.id))].slice(0, 3)
-      if (this._artistByName.size >= 5000) this._artistByName.clear()
+      if (this._artistByName.size >= 5000) {
+        this._artistByName.clear()
+        this._artistHomonyms.clear()
+      }
       this._artistByName.set(key, ids)
+      this._artistHomonyms.set(key, new Set(named.map((a) => a.id)).size)
     }
     return ids
   }
@@ -1262,6 +1272,17 @@ export class Details {
     if (res.status === 404) return null
     if (res.status !== 200) throw new LookupFailed('Wikidata answered ' + res.status)
     return parseJson(res.body)
+  }
+
+  // A file of Wikimedia Commons by its name, as a picture `width` px wide at most (Commons scales
+  // it, and draws an SVG as a PNG): its bytes, or null when there is none to use (no such file,
+  // too large, not a JPEG, PNG or WebP).
+  async _commons (file, width, ctx) {
+    const url = this.urls.commons + '/wiki/Special:FilePath/' + encodeURIComponent(file.replace(/ /g, '_')) + '?width=' + width
+    const res = await this._call('commons', url, {}, ctx)
+    if (res.status === 404 || res.status === 400) return null
+    if (res.status !== 200) throw new LookupFailed('Wikimedia Commons answered ' + res.status)
+    return res.body !== null && sniffImage(res.body) !== null ? res.body : null
   }
 
   async _cachedGenres (cache, kind, id, ctx) {
@@ -1394,7 +1415,7 @@ export class Details {
       this._offlineLevel = 0
       const data = await readCapped(res, BODY_CAP[service])
       // An image over the cap is no cover; any other answer that big is a failure.
-      if (data === null && service !== 'caa') throw new LookupFailed(service + ': answer too large')
+      if (data === null && !IMAGE_SERVICES.has(service)) throw new LookupFailed(service + ': answer too large')
       return { status: res.status, body: data }
     } catch (err) {
       if (err instanceof LookupFailed) throw err

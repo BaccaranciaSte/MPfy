@@ -104,6 +104,9 @@
 //                                          same files), likes and a playlist of them
 //   GET /__mock/quality?on=1               the VPS's mp3 320 copies are measured cut at 17 kHz
 //                                          (cutoffHz, equivKbps 128); on=0: not measured
+//   GET /__mock/artist-photo?artist=<name>&on=1   the first source found a picture of that artist
+//                                          (a shared cover of kind "artist", as a source from
+//                                          1.1.9 sends them); on=0: it has none again
 //   GET /__mock/reset?sources=0|1|2&profile=0|1&phone=0|1   back to the sample data (phone=1:
 //                                          the host has music of its own, "Locale", as MOCK_PHONE=1)
 //   GET /__mock/phone?state=off|scanning|ready&retag=<k>&holdMoved=0|1   the phone's permission
@@ -693,7 +696,7 @@ function makeServer({ seed, name, albums, rttMs, linkKbps, diskFreeBytes, owner 
     name,
     named,
     code: makeCode(`mpfy-mock-code-${seed}`),
-    db: { version: now, tracks, covers: { track: {}, album: {} } },
+    db: { version: now, tracks, covers: { track: {}, album: {}, artist: {} } },
     users: new Map(),
     profiles: new Map([
       [ME_ID, { name: 'Bacca', nameUpdatedAt: now - 86400000 }],
@@ -880,7 +883,7 @@ const newLog = (version) => {
   const id = epochId();
   return { epoch: id, epochs: [{ id, first: version, last: version }], horizon: 0, newRun: false };
 };
-const sharedLog = (version) => ({ ...newLog(version), cv: new Map(), gone: new Map(), covers: { track: new Map(), album: new Map() }, viewer: undefined });
+const sharedLog = (version) => ({ ...newLog(version), cv: new Map(), gone: new Map(), covers: { track: new Map(), album: new Map(), artist: new Map() }, viewer: undefined });
 
 function ulOf(u) {
   if (!u.ul) u.ul = { ...newLog(u.userVersion), pv: new Map(), plain: new Map(), pgone: new Map(), lv: new Map(), lgone: new Map(), rv: 0, cv: new Map(), ops: [], opIds: 0, opsFrom: 0 };
@@ -940,7 +943,7 @@ function changedShared(srv, what = null) {
     L.gone.set(id, v);
   }
   trimTombs(L, L.gone);
-  for (const kind of ['track', 'album']) for (const id of what.covers?.[kind] || []) L.covers[kind].set(id, v);
+  for (const kind of ['track', 'album', 'artist']) for (const id of what.covers?.[kind] || []) L.covers[kind].set(id, v);
   return v;
 }
 
@@ -1001,8 +1004,8 @@ function sharedSince(srv, have) {
   const changed = srv.db.tracks.filter((t) => (L.cv.get(t.id) || 0) > have);
   const removed = [];
   for (const [id, v] of L.gone) if (v > have) removed.push(id);
-  const covers = { track: {}, album: {} };
-  for (const kind of ['track', 'album']) for (const [id, v] of L.covers[kind]) if (v > have) covers[kind][id] = srv.db.covers[kind][id] || null;
+  const covers = { track: {}, album: {}, artist: {} };
+  for (const kind of ['track', 'album', 'artist']) for (const [id, v] of L.covers[kind]) if (v > have) covers[kind][id] = srv.db.covers[kind][id] || null;
   return { changed, removed, covers };
 }
 
@@ -1347,7 +1350,7 @@ function streamTrack(srv, req, res, id, url) {
 
 function serverHasCover(srv, coverId) {
   if (srv.db.tracks.some((t) => t.coverId === coverId)) return true;
-  for (const kind of ['track', 'album']) for (const c of Object.values(srv.db.covers[kind])) if (c.small === coverId || c.large === coverId) return true;
+  for (const kind of ['track', 'album', 'artist']) for (const c of Object.values(srv.db.covers[kind])) if (c.small === coverId || c.large === coverId) return true;
   for (const u of srv.users.values()) for (const c of Object.values(u.covers.playlist)) if (c.small === coverId || c.large === coverId) return true;
   return false;
 }
@@ -1889,7 +1892,7 @@ const routes = [
         }
       }
       const mine = knows(ul, ue, uv) ? userSince(u, uv, mode) : null;
-      const covers = moved ? { track: moved.covers.track, album: moved.covers.album } : tracks ? { track: srv.db.covers.track, album: srv.db.covers.album } : {};
+      const covers = moved ? { track: moved.covers.track, album: moved.covers.album, artist: moved.covers.artist } : tracks ? { track: srv.db.covers.track, album: srv.db.covers.album, artist: srv.db.covers.artist } : {};
       covers.playlist = mine ? mine.covers : u.covers.playlist;
       const head = { version: srv.db.version, userVersion: u.userVersion, epochs: { shared: srv.lib.epoch, user: ul.epoch }, delta: { shared: !!moved, user: !!mine } };
       const tail = mine
@@ -3761,6 +3764,21 @@ function mockHelper(url, res) {
     else if (q.has('details')) changedShared(s, {});
     if (q.get('forget') === '1') for (const u of s.users.values()) changedUser(s, u);
     return text(`${s.id} ${s.name}: rtt ${s.rttMs} ms, ${s.linkKbps} kbps, legacy ${s.legacy}, role ${roleOn(s)}, archives ${JSON.stringify(s.archives)}`);
+  }
+  if (p === '/__mock/artist-photo') {
+    const srv = [...servers.values()][0];
+    const name = q.get('artist') || '';
+    const id = fnv64(name);
+    if (q.get('on') === '0') delete srv.db.covers.artist[id];
+    else {
+      // A picture no cover looks like: two colours of its own.
+      const png = makeCover([200, 30, 30], [250, 220, 40], 900 + name.length);
+      const coverId = sha24(png);
+      covers.set(coverId, { buf: png, mime: 'image/png', gen: { c1: [200, 30, 30], c2: [250, 220, 40], seed: 900 + name.length }, sized: {} });
+      srv.db.covers.artist[id] = { small: coverId, large: coverId };
+    }
+    changedShared(srv, { covers: { artist: [id] } });
+    return text(`artist ${name}: ${srv.db.covers.artist[id] ? srv.db.covers.artist[id].large : 'no picture'}`);
   }
   if (p === '/__mock/quality') {
     const on = q.get('on') === '1';

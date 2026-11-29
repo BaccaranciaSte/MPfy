@@ -41,6 +41,7 @@ import { parseExtraHosts } from './respond.mjs'
 import { FfmpegRunner } from './ffmpeg.mjs'
 import { MediaJobs, PRIORITY as JOB_PRIORITY } from './jobs.mjs'
 import { Details, PACE, PRIORITY as LOOKUP_PRIORITY, userAgentOf } from './details.mjs'
+import { ArtistPhotos } from './artist-photos.mjs'
 import { ensureDir, log, logError } from './util.mjs'
 import { MPfyTransportServer } from '../transport/server.js'
 import { formatCode } from '../transport/code.js'
@@ -141,6 +142,7 @@ export class AdmissionLimiter {
  * @param {number[]} [opts.detailsBackoff]  the pauses after a 429 or 503 (tests)
  * @param {boolean} [opts.loudnessScan=true]  measure the loudness of the tracks whose tags have none (ffmpeg)
  * @param {boolean} [opts.detailsGenres=true]  ask MusicBrainz the genres of the tracks whose tags have none
+ * @param {object} [opts.artistPhotosOptions]  the waits of the artists' pictures (artist-photos.mjs; tests)
  * @param {number} [opts.detailsRetryBaseMs]  the first wait before a failed lookup runs again (tests)
  * @param {number[]} [opts.detailsOfflinePause]  the waits while the network gives no answer (tests)
  * @param {() => number} [opts.socialNow]  the clock of the social part (tests)
@@ -192,6 +194,7 @@ export async function createMPfy ({
   detailsRetryBaseMs,
   detailsOfflinePause,
   detailsGenres = true,
+  artistPhotosOptions = {},
   loudnessScan = true,
   socialNow,
   socialDelays = {},
@@ -259,6 +262,7 @@ export async function createMPfy ({
   else log('7-Zip ' + seven.version + (seven.rar ? ' with RAR' : ' without RAR'))
 
   let details = null
+  let artistPhotos = null
   let lyrics = null
   const jobs = new MediaJobs({
     library,
@@ -351,6 +355,8 @@ export async function createMPfy ({
   await jobs.scanned.catch(() => {})
   await library.finishStart()
   details.start()
+  artistPhotos = new ArtistPhotos({ library, details, dataDir, square: (bytes, px) => jobs.squareImage(bytes, px), ...artistPhotosOptions })
+  artistPhotos.start()
   // Comments and lyrics of tracks gone while the source was stopped go; the tracks
   // from before get their lyrics tags read; LRCLIB, with the switch on.
   const hasTrack = (id) => library.getTrack(id) !== null
@@ -530,7 +536,7 @@ export async function createMPfy ({
   pairingTimer.unref()
 
   const adminServer = http.createServer({ headersTimeout: 30000, requestTimeout: 60000 },
-    createAdminHandler({ clients, transport: () => transport, serverPublicKey, jobs, source, fingerprints, sevenZip: seven, details, lyrics, comments, extraHosts, legacyLibrary, places, library }))
+    createAdminHandler({ clients, transport: () => transport, serverPublicKey, jobs, source, fingerprints, sevenZip: seven, details, artistPhotos, lyrics, comments, extraHosts, legacyLibrary, places, library }))
   const adminListenPort = await listen(adminServer, adminPort)
 
   let closed = false
@@ -550,6 +556,7 @@ export async function createMPfy ({
     jobs,
     jobsStarted,
     details,
+    artistPhotos,
     fingerprints,
     sevenZip: seven,
     disk,
@@ -579,6 +586,7 @@ export async function createMPfy ({
       closed = true
       clearInterval(pairingTimer)
       clearInterval(sweepTimer)
+      artistPhotos.close()
       details.close()
       lyrics.stop()
       jobs.close()

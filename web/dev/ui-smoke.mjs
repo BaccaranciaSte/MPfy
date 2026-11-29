@@ -2824,6 +2824,48 @@ async function standards(vp) {
   await sleep(500);
 }
 
+/**
+ * An artist's own picture: once its source has one, it takes the place of the album cover in
+ * the artist's page and in the library, with no reload; the other artists keep their covers;
+ * taken away, the cover is back.
+ */
+async function artistPhotos(vp) {
+  const { tag } = vpOf(vp);
+  log(`\n== ${tag} artists' pictures`);
+  await setViewport(vp);
+  await fetch(`${base}/__mock/reset?sources=2`);
+  await go(`${base}/?nosw`, 1500);
+  const ids = await evaluate(`const by = (n) => [...mpfy.store.d.artists.values()].find((a) => a.name === n); return { lumen: by('Lumen Marino').id, orsa: by('Orsa Minore').id };`);
+  const state = () =>
+    evaluate(`
+      const a = mpfy.store.d.artists.get(${JSON.stringify(ids.lumen)});
+      const o = mpfy.store.d.artists.get(${JSON.stringify(ids.orsa)});
+      const hero = document.querySelector('.hero-cover img');
+      return { cover: a.cover?.id || null, photo: !!a.photo, other: o.cover?.id || null, otherPhoto: !!o.photo, hero: hero ? hero.currentSrc || hero.src : '', round: !!document.querySelector('.hero-cover.round, .hero-cover.cover-round, .detail-artist .hero-cover') };`);
+  await go(`${base}/artist/${ids.lumen}?nosw`, 1500);
+  const before = await state();
+  check(!before.photo && !!before.cover && before.hero.includes(before.cover), `${tag} an artist with no picture: the cover of its newest album (${before.cover})`);
+  const said = await (await fetch(`${base}/__mock/artist-photo?artist=${encodeURIComponent('Lumen Marino')}&on=1`)).text();
+  const photoId = said.split(': ')[1].trim();
+  await evaluate(`await mpfy.store.refresh(); return true;`);
+  await sleep(900);
+  const after = await state();
+  check(after.photo && after.cover === photoId && after.hero.includes(photoId), `${tag} its source found a picture: the artist's page shows it, with no reload (${after.cover}, photo ${after.photo}, hero ${after.hero.slice(-70)})`);
+  check(!after.otherPhoto && after.other === before.other, `${tag} the other artists keep their covers`);
+  await overflowCheck(`${tag} an artist's page with its picture`);
+  await shot(`${tag}-artist-photo`);
+  // Where the artist is a round tile or a row: the same picture.
+  await go(`${base}/search?nosw`, 1500);
+  const drawn = await evaluate(`return [...document.querySelectorAll('img')].filter((i) => (i.currentSrc || i.src).includes(${JSON.stringify(photoId)})).length;`);
+  check(drawn >= 1, `${tag} the artist's tile in Cerca shows the picture too (${drawn})`);
+  await fetch(`${base}/__mock/artist-photo?artist=${encodeURIComponent('Lumen Marino')}&on=0`);
+  await evaluate(`await mpfy.store.refresh(); return true;`);
+  await sleep(900);
+  await go(`${base}/artist/${ids.lumen}?nosw`, 1500);
+  const back = await state();
+  check(!back.photo && back.cover === before.cover && back.hero.includes(before.cover), `${tag} the picture taken away: the album's cover again`);
+}
+
 /** The quality labels in the track menu: the codec in capitals, ~ and the class when measured lower. */
 async function labels(vp) {
   const { tag } = vpOf(vp);
@@ -3363,6 +3405,7 @@ try {
     if (want('gapless')) await gapless(vp);
     if (want('labels')) await labels(vp);
     if (want('standards')) await standards(vp);
+    if (want('artists')) await artistPhotos(vp);
   }
   // The phone's own music, at a phone's size and a PC's (1280x800).
   if (want('phone')) for (const vp of { 360: [PHONE], 1366: [{ width: 1280, height: 800 }] }[process.env.MPFY_SMOKE_VP] || [PHONE, { width: 1280, height: 800 }]) await phoneMusic(vp);

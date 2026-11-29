@@ -90,8 +90,17 @@ export const FINGERPRINT_FILE_RE = /^([0-9a-f]{24})\.fp$/
  */
 export function albumIdOf (track) {
   const albumArtist = track.albumArtist || track.artist || ''
+  return fnv64(albumArtist + '\u0000' + (track.album || ''))
+}
+
+/** artistId exactly as the web computes it: FNV-1a 64 over the UTF-8 of the whole artist credit, 16 hex. */
+export function artistIdOf (artist) {
+  return fnv64(typeof artist === 'string' ? artist : '')
+}
+
+function fnv64 (text) {
   let h = 0xcbf29ce484222325n
-  for (const b of Buffer.from(albumArtist + '\u0000' + (track.album || ''), 'utf8')) {
+  for (const b of Buffer.from(text, 'utf8')) {
     h ^= BigInt(b)
     h = (h * 0x100000001b3n) & 0xffffffffffffffffn
   }

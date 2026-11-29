@@ -52,6 +52,8 @@ const CACHED_BODY = 1024 * 1024
 const TRACK_SLICE = 250
 const LIKES_SLICE = 5000
 const COVERS_SLICE = 1000
+// The shared covers of a library answer, in the order they are written: the artists' pictures last.
+const SHARED_COVER_KINDS = ['track', 'album', 'artist']
 const SLICE_TEXT = 256 * 1024
 // A piece of an answer kept in memory this small is taken at once, without a turn of its own.
 const SMALL_PIECE = 16 * 1024
@@ -675,15 +677,16 @@ export function createApiHandler (ctx) {
 
     await put(out, ',"recents":' + JSON.stringify(recents) + ',"covers":{', signal)
     if (a.tracks && a.shared === null) {
-      // Every shared cover (one per track or album at most: written in pieces).
-      for (const kind of ['track', 'album']) {
+      // Every shared cover (one per track or album at most: written in pieces). An app from before
+      // the deltas (mode 0) gets its answer as it always was: it would not look at the pictures.
+      for (const kind of a.mode !== 0 ? SHARED_COVER_KINDS : ['track', 'album']) {
         await put(out, (kind === 'track' ? '"' : '},"') + kind + '":{', signal)
         await putEach(out, library.customCovers[kind], ([id, e]) => JSON.stringify(id) + ':' + JSON.stringify({ small: e.small, large: e.large }), signal, COVERS_SLICE)
       }
       await put(out, '},', signal)
     } else if (a.tracks) {
       const moved = {}
-      for (const kind of ['track', 'album']) moved[kind] = movedCovers(a.shared.covers[kind], library.customCovers[kind])
+      for (const kind of SHARED_COVER_KINDS) moved[kind] = movedCovers(a.shared.covers[kind], library.customCovers[kind])
       await put(out, JSON.stringify(moved).slice(1, -1) + ',', signal)
     }
     const playlist = m === null ? user.playlistCoversSnapshot() : movedCovers(m.covers, user.playlistCovers)
@@ -911,6 +914,8 @@ export function createApiHandler (ctx) {
       user.playlist(id)
       return
     }
+    // An artist's picture is the source's own (artist-photos.mjs): nobody puts or clears one.
+    if (kind !== 'track' && kind !== 'album') throw new HttpError(400, 'Tipo di copertina non valido')
     library.checkSharedCoverTarget(kind, id)
     if (caller.role === 'owner') return
     if (kind === 'track') {

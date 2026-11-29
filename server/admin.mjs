@@ -146,6 +146,7 @@ export function createAdminHandler (ctx) {
           archives: { zip: true, sevenZip: ctx.sevenZip.available, rar: ctx.sevenZip.supports('rar') },
           sevenZip: { command: ctx.sevenZip.command, version: ctx.sevenZip.version },
           details: ctx.details.health(),
+          artistPhotos: ctx.artistPhotos.health(),
           lyrics: ctx.lyrics ? ctx.lyrics.health() : null,
           comments: ctx.comments ? ctx.comments.size : null,
           legacyLibrary: ctx.legacyLibrary ? ctx.legacyLibrary.view() : null,

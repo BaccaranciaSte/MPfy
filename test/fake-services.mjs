@@ -14,6 +14,7 @@
 //   caa: { "release/<id>" | "release-group/<id>": Buffer | <number status> }
 //     an image is served through a 307 to /img/..., like the real one
 //   wikidata: { "<ids>|<props>": <JSON> }   a wbgetentities answer, by its ids and props
+//   commons: { "<file name, spaces as _>": Buffer | <number status> }   Special:FilePath, any width
 //   drop: ['acoustid', ...]           those services close every connection unanswered (no network)
 //   hold: { caa: <Promise> }          that service answers once the promise settles (recorded at once)
 
@@ -22,7 +23,7 @@ import { listenServer, closeServer } from './helpers.mjs'
 
 export async function fakeServices () {
   const requests = []
-  const answers = { acoustid: {}, acoustidStatus: [], acoustidError: null, mb: {}, mbSearch: null, mbStatus: [], caa: {}, wikidata: {}, drop: [], hold: {} }
+  const answers = { acoustid: {}, acoustidStatus: [], acoustidError: null, mb: {}, mbSearch: null, mbStatus: [], caa: {}, wikidata: {}, commons: {}, drop: [], hold: {} }
   const servers = {}
   const urls = {}
 
@@ -56,6 +57,13 @@ export async function fakeServices () {
       const answer = answers.wikidata[url.searchParams.get('ids') + '|' + url.searchParams.get('props')]
       if (answer === undefined) return send(res, 404, { error: 'Not Found' })
       return send(res, 200, answer)
+    },
+    commons (req, res, url) {
+      const m = /^\/wiki\/Special:FilePath\/(.+)$/.exec(url.pathname)
+      const answer = m ? answers.commons[decodeURIComponent(m[1])] : undefined
+      if (answer === undefined) return send(res, 404, 'Not Found', 'text/plain')
+      if (typeof answer === 'number') return send(res, answer, 'status', 'text/plain')
+      return send(res, 200, answer, 'image/jpeg')
     },
     caa (req, res, url) {
       if (url.pathname.startsWith('/img/')) {

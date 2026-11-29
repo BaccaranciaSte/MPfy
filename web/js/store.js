@@ -34,6 +34,9 @@ import { rebaseOrder, removalSlots, countIds } from './userops.js';
 import { toast } from '../components/toast.js';
 
 const COVER_KINDS = ['track', 'album', 'playlist'];
+// The covers of a source everyone shares. An artist's is its picture, which the source finds by
+// itself (a source before 1.1.9 sends none): no person sets it, so it is in no edit.
+const SHARED_KINDS = ['track', 'album', 'artist'];
 const ID_RE = /^[0-9a-f]{8,32}$/;
 const HEX16 = /^[0-9a-f]{16}$/;
 const BULK_LIKES = 5000;
@@ -56,7 +59,7 @@ const now = () => Date.now();
 const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 function emptyView() {
-  return { version: 0, userVersion: 0, tracks: [], playlists: [], likes: [], recents: [], covers: { track: {}, album: {}, playlist: {} }, you: null, source: null };
+  return { version: 0, userVersion: 0, tracks: [], playlists: [], likes: [], recents: [], covers: { track: {}, album: {}, artist: {}, playlist: {} }, you: null, source: null };
 }
 
 function newState(id) {
@@ -72,6 +75,7 @@ function newState(id) {
     tracks: new Map(), // id -> track, the source's order
     trackCovers: new Map(),
     albumCovers: new Map(),
+    artistCovers: new Map(),
     playlists: new Map(),
     likes: new Map(), // id -> at, the oldest first
     recents: [],
@@ -112,8 +116,8 @@ function normCover(v) {
 }
 
 function normCovers(c) {
-  const out = { track: {}, album: {}, playlist: {} };
-  for (const kind of COVER_KINDS) {
+  const out = { track: {}, album: {}, artist: {}, playlist: {} };
+  for (const kind of Object.keys(out)) {
     const m = c?.[kind];
     if (!m || typeof m !== 'object') continue;
     for (const [id, v] of Object.entries(m)) {
@@ -146,7 +150,7 @@ let dirty = newDirty();
 let moved = false; // the shown state moved since the last emit
 
 function newDirty() {
-  return { tracks: [], trackCovers: [], albumCovers: new Set(), whole: false, user: new Map() };
+  return { tracks: [], trackCovers: [], albumCovers: new Set(), artistCovers: new Set(), whole: false, user: new Map() };
 }
 function userDirt(S) {
   let u = dirty.user.get(S.id);
@@ -255,6 +259,7 @@ function setCover(S, kind, id, v) {
   else delete m[id];
   if (kind === 'track') dirty.trackCovers.push([S.id, id]);
   else if (kind === 'album') dirty.albumCovers.add(id);
+  else if (kind === 'artist') dirty.artistCovers.add(id);
   else userDirt(S).playlists.add(id);
   undoable(() => setCover(S, kind, id, old));
 }
@@ -626,9 +631,10 @@ function flush() {
     for (const x of d.tracks) deferred.tracks.push(x);
     for (const x of d.trackCovers) deferred.trackCovers.push(x);
     for (const x of d.albumCovers) deferred.albumCovers.add(x);
+    for (const x of d.artistCovers) deferred.artistCovers.add(x);
     if (d.whole) startWhole();
-  } else if (d.tracks.length || d.trackCovers.length || d.albumCovers.size) {
-    union.patch({ tracks: d.tracks, trackCovers: d.trackCovers, albumCovers: d.albumCovers });
+  } else if (d.tracks.length || d.trackCovers.length || d.albumCovers.size || d.artistCovers.size) {
+    union.patch({ tracks: d.tracks, trackCovers: d.trackCovers, albumCovers: d.albumCovers, artistCovers: d.artistCovers });
     const c = takeUnionChanges();
     if (c.moved.size) userAfterUnion(c);
     noteEdges();
@@ -695,8 +701,8 @@ function finishWhole() {
   userFor = undefined;
   const d = deferred;
   deferred = newDirty();
-  if (d.tracks.length || d.trackCovers.length || d.albumCovers.size) {
-    union.patch({ tracks: d.tracks, trackCovers: d.trackCovers, albumCovers: d.albumCovers });
+  if (d.tracks.length || d.trackCovers.length || d.albumCovers.size || d.artistCovers.size) {
+    union.patch({ tracks: d.tracks, trackCovers: d.trackCovers, albumCovers: d.albumCovers, artistCovers: d.artistCovers });
     takeUnionChanges();
   }
   if (union.queue.length <= FEW_TO_COMPARE) {
@@ -737,7 +743,7 @@ const cache = createLibCache({
   state: (src) => {
     const S = known(src);
     if (!S) return null;
-    return { version: S.version, epoch: S.epoch, userVersion: S.userVersion, userEpoch: S.userEpoch, etag: S.etag, you: S.you, source: S.source, tracks: S.tracks, trackCovers: S.trackCovers, albumCovers: S.albumCovers, playlists: S.playlists, likes: S.likes, recents: S.recents, playlistCovers: S.playlistCovers };
+    return { version: S.version, epoch: S.epoch, userVersion: S.userVersion, userEpoch: S.userEpoch, etag: S.etag, you: S.you, source: S.source, tracks: S.tracks, trackCovers: S.trackCovers, albumCovers: S.albumCovers, artistCovers: S.artistCovers, playlists: S.playlists, likes: S.likes, recents: S.recents, playlistCovers: S.playlistCovers };
   },
   pair: (a, b) => union.graph.pairState(a, b),
 });
@@ -810,10 +816,10 @@ function applyAnswer(S, a) {
       }
       t.tracks.add(x.id);
     }
-    for (const kind of ['track', 'album']) {
+    for (const kind of SHARED_KINDS) {
       const moved = a.covers?.[kind];
       if (!moved || typeof moved !== 'object') continue;
-      const m = kind === 'track' ? S.trackCovers : S.albumCovers;
+      const m = S[`${kind}Covers`];
       for (const [id, x] of Object.entries(moved)) {
         const c = normCover(x);
         if (c) m.set(id, c);
@@ -840,7 +846,8 @@ function applyAnswer(S, a) {
     const c = normCovers(a?.covers);
     S.trackCovers = new Map(Object.entries(c.track));
     S.albumCovers = new Map(Object.entries(c.album));
-    for (const kind of ['track', 'album']) {
+    S.artistCovers = new Map(Object.entries(c.artist));
+    for (const kind of SHARED_KINDS) {
       const m = v.covers[kind];
       for (const k of Object.keys(m)) delete m[k];
       Object.assign(m, c[kind]);
@@ -1635,9 +1642,10 @@ export const store = {
           const S = stateOf(id);
           const m = x.meta;
           applyAnswer(S, { version: m.version, userVersion: m.userVersion, tracks: x.tracks, playlists: x.playlists, likes: [...x.likes].reverse().map(([lid, at]) => ({ id: lid, at })), recents: x.recents, covers: { ...x.covers, playlist: x.playlistCovers }, you: m.you, source: m.source });
-          S.epoch = typeof m.epoch === 'string' ? m.epoch : null;
+          // A record with no pictures in it (libcache.js noArtists): the shared part is asked whole once.
+          S.epoch = !x.noArtists && typeof m.epoch === 'string' ? m.epoch : null;
           S.userEpoch = typeof m.userEpoch === 'string' ? m.userEpoch : null;
-          S.etag = m.etag || null;
+          S.etag = x.noArtists ? null : m.etag || null;
         }
         for (const p of c.pairs) union.graph.load(p.a, p.b, p.edges, p.compared);
       }

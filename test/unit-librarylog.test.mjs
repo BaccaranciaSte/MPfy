@@ -626,7 +626,7 @@ test('changesSince: changed in the library order, removed, an id made again in b
   lib.addTrack(c)
   const e = lib.epoch
   const v = lib.version
-  assert.deepEqual(lib.changesSince(e, v), { version: v, epoch: e, changed: [], removed: [], covers: { track: [], album: [] } })
+  assert.deepEqual(lib.changesSince(e, v), { version: v, epoch: e, changed: [], removed: [], covers: { track: [], album: [], artist: [] } })
   lib.updateTrack(c.id, { title: 'C' })
   lib.updateTrack(a.id, { title: 'A' })
   lib.deleteTrack(b.id)
@@ -636,7 +636,7 @@ test('changesSince: changed in the library order, removed, an id made again in b
   let d = lib.changesSince(e, v)
   assert.deepEqual(d.changed, [a.id, c.id], 'in the library order, not the order of the changes')
   assert.deepEqual(d.removed, [b.id])
-  assert.deepEqual(d.covers, { track: [a.id], album: ['0123456789abcdef'] })
+  assert.deepEqual(d.covers, { track: [a.id], album: ['0123456789abcdef'], artist: [] })
   // b uploaded again (the same bytes, the same id): removed, then changed at the end.
   lib.addTrack(putFile(dir, fakeTrack(b.id)))
   d = lib.changesSince(e, v)
@@ -968,6 +968,8 @@ test('export: db.json as an older MPfy reads it, then the log knows it and a sta
   const a = putFile(dir, fakeTrack(idOf(rnd), { fp: signature(rnd), fpState: 'ok' }))
   lib.addTrack(a)
   lib.setCustomCover('album', '0123456789abcdef', 'small', 'cd'.repeat(12))
+  // An artist's picture goes along: an MPfy from before them leaves it where it is.
+  lib.setCustomCover('artist', 'fedcba9876543210', 'large', 'cd'.repeat(12))
   fs.writeFileSync(path.join(dir, 'covers', 'cd'.repeat(12) + '.jpg'), 'jpg')
   await lib.exportCompat()
   const db = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'))
@@ -976,7 +978,7 @@ test('export: db.json as an older MPfy reads it, then the log knows it and a sta
   assert.equal(db.version, lib.version)
   assert.deepEqual(db.tracks, [JSON.parse(JSON.stringify(lib.getTrack(a.id)))])
   assert.equal(db.tracks[0].fp.s, a.fp.s)
-  assert.deepEqual(db.covers, { track: {}, album: { '0123456789abcdef': { small: 'cd'.repeat(12), large: null } } })
+  assert.deepEqual(db.covers, { track: {}, album: { '0123456789abcdef': { small: 'cd'.repeat(12), large: null } }, artist: { fedcba9876543210: { small: null, large: 'cd'.repeat(12) } } })
   const st = fs.statSync(path.join(dir, 'db.json'))
   const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'db.json'))).digest('hex')
   assert.deepEqual(readLog(lib.logFile).pop(), { xp: { size: st.size, mtimeMs: st.mtimeMs, hash } })

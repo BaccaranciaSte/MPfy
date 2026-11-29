@@ -55,7 +55,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { LEVELS, LEVEL_NAMES, COVER_SIZES, COVER_PIXELS, TRANSCODE_FILE_RE, isTrackId } from './ids.mjs'
-import { transcodeArgs, coverArgs } from './ffmpeg.mjs'
+import { transcodeArgs, coverArgs, squareArgs } from './ffmpeg.mjs'
 import { sniffImage, readAudio, sniffAudio, buildTrack, taglessOf, HEAD_BYTES } from './media.mjs'
 import { signatureOf } from './fingerprint.mjs'
 import { applyQuality, measureQuality, skipsAnalysis, wantsQualityCheck } from './quality.mjs'
@@ -698,6 +698,28 @@ export class MediaJobs {
 
   _tmpFile (key) {
     return path.join(this.library.tmpDir, 'job-' + key.replace(/[^0-9a-z.]/g, '_') + '-' + crypto.randomBytes(4).toString('hex') + '.part')
+  }
+
+  /**
+   * A picture cut to a square of `px` at most (ffmpeg.mjs squareArgs), as JPEG bytes; null when
+   * ffmpeg is not there or the disk is at its floor. Not a job of the queue: an artist's picture,
+   * one at a time, asked by artist-photos.mjs. Throws when ffmpeg fails on it.
+   */
+  async squareImage (bytes, px) {
+    if (!this.ffmpegAvailable || this._closed || !(await this._mayWrite())) return null
+    const input = this._tmpFile('square-in')
+    const output = this._tmpFile('square-out')
+    try {
+      await fs.promises.writeFile(input, bytes, { mode: 0o600 })
+      const args = squareArgs(input, px, output)
+      await this.ffmpeg.run(args, { timeoutMs: 60000 })
+      const out = await fs.promises.readFile(output)
+      if (sniffImage(out) !== 'jpg') throw new Error('output is not a JPEG: ' + this.ffmpeg.commandLine(args))
+      return out
+    } finally {
+      await unlinkQuietAsync(input)
+      await unlinkQuietAsync(output)
+    }
   }
 
   // May a background job write now (the disk above its floor)?

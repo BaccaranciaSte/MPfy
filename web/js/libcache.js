@@ -4,7 +4,8 @@
 //                          userEpoch, etag, you, source, chunks: [n in order], likeChunks: [n],
 //                          playlists: [ids in order] }
 //   L1:<src>:t:<n>       { k: 't', n, tracks: [at most 1,000, in the source's order] }
-//   L1:<src>:c           { k: 'c', track, album } the shared custom covers
+//   L1:<src>:c           { k: 'c', track, album, artist } the shared custom covers (artist: the
+//                        artists' pictures; absent in a record written before they existed)
 //   L1:<src>:p:<id>      { k: 'p', playlist }
 //   L1:<src>:l:<n>       { k: 'l', n, likes: [[id, at]] at most 5,000, oldest first }
 //   L1:<src>:r           { k: 'r', recents }
@@ -216,7 +217,7 @@ export function createLibCache({ state, pair, tab = Math.random().toString(36).s
     for (const [k, v] of m) o[k] = v;
     return o;
   };
-  const coversRec = (st) => ({ k: 'c', track: obj(st.trackCovers), album: obj(st.albumCovers) });
+  const coversRec = (st) => ({ k: 'c', track: obj(st.trackCovers), album: obj(st.albumCovers), artist: obj(st.artistCovers || new Map()) });
 
   /** The records a change touched, as [key, value] (value undefined: delete), taken now from the state. */
   function deltaOps(src, st, L, t) {
@@ -589,7 +590,10 @@ export function createLibCache({ state, pair, tab = Math.random().toString(36).s
         out.sources.set(src, {
           meta: m,
           tracks,
-          covers: { track: x.c?.track || {}, album: x.c?.album || {} },
+          covers: { track: x.c?.track || {}, album: x.c?.album || {}, artist: x.c?.artist || {} },
+          // Written by an app from before the artists' pictures: it kept the version of answers
+          // whose pictures it did not read, so what moved since would never bring them.
+          noArtists: !x.c || !('artist' in x.c),
           playlists: L.playlists.map((id) => x.p.get(id)),
           likes,
           recents: Array.isArray(x.r?.recents) ? x.r.recents : [],

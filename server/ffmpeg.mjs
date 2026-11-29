@@ -76,6 +76,19 @@ export function coverArgs (input, px, output) {
 }
 
 /**
+ * Arguments of an artist's picture: the largest square of the image (centred across; down the
+ * page a fifth of what is cut goes above it, since in a portrait the face is in the upper part),
+ * `px` on each side at most, never enlarged, one baseline JPEG frame.
+ */
+export function squareArgs (input, px, output) {
+  return [
+    '-nostdin', '-v', 'error', '-i', input,
+    '-vf', "crop='min(iw,ih)':'min(iw,ih)':'(iw-min(iw,ih))/2':'(ih-min(iw,ih))/5',scale=w='min(" + px + ",iw)':h='min(" + px + ",ih)'",
+    '-frames:v', '1', '-pix_fmt', 'yuvj420p', '-q:v', '3', '-c:v', 'mjpeg', '-f', 'image2', '-update', '1', output
+  ]
+}
+
+/**
  * Arguments of a loudness measure: the whole first audio stream through ebur128 (EBU R128, the
  * sample peak), nothing written. Its summary comes last on stderr (loudnessOf reads it).
  */

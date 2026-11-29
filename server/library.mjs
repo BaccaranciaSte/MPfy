@@ -9,6 +9,10 @@
 //   [v,"t:<id>"]                                    the track is gone
 //   [v,"d:<id>",code]                               its derived code moved
 //   [v,"c:track:<id>",{small,large}], [v,"c:album:<id>",...]  a shared custom cover (no value: cleared)
+//   [v,"c:artist:<id>",{small,large}]  an artist's picture, found by the source in the network
+//                         (artist-photos.mjs); an MPfy before 1.1.9 does not know the line and
+//                         ends its reading there, so going back to one passes through
+//                         export-compat, as the install script does
 //   [v,"g",[names]]  the files that must go   [v,"s"]  the source's name or switches
 //   [v,"z"]  a reset (no delta crosses it)       [v,"x",{...}]  unknown fields of db.json
 //   [v,"p",{"card":"<id>"}], [v,"p"]  a memory card holds music (its marker's id), or none
@@ -125,7 +129,8 @@ export const EDITABLE_FIELDS = ['title', 'artist', 'album', 'albumArtist']
 const LOOKUP_STATES = ['applied', 'nothing', 'ambiguous', 'failed']
 // The track fields a duplicate or a replacement fills, with their tagless names.
 const FILL_FIELDS = { title: 'title', artist: 'artist', album: 'album', albumArtist: 'albumArtist', trackNo: 'trackNo', discNo: 'discNo', year: 'year', coverId: 'cover' }
-const SHARED_KINDS = { track: isTrackId, album: isAlbumId }
+// artist: the id the web gives an artist (ids.mjs artistIdOf), the same shape as an album's.
+const SHARED_KINDS = { track: isTrackId, album: isAlbumId, artist: isAlbumId }
 
 export function isUploader (v) {
   return v === 'owner' || isProfileId(v)
@@ -260,7 +265,7 @@ export class Library {
     // Names in library/ of files that must go but could not yet.
     this._gone = new Set()
     // Shared custom covers: kind -> Map(id -> { small, large })
-    this.customCovers = { track: new Map(), album: new Map() }
+    this.customCovers = { track: new Map(), album: new Map(), artist: new Map() }
     // What an older db.json held for the owner (playlists, likes, recents,
     // playlist covers): the migration moves it into users/.
     this.legacyUserData = null
@@ -1364,7 +1369,7 @@ export class Library {
     const tmp = this.logFile + '.tmp'
     this._batch = newBatch(false)
     this._recording = true
-    const empty = this.tracks.size === 0 && this.customCovers.track.size === 0 && this.customCovers.album.size === 0 &&
+    const empty = this.tracks.size === 0 && this.customCovers.track.size === 0 && this.customCovers.album.size === 0 && this.customCovers.artist.size === 0 &&
       this._gone.size === 0 && Object.keys(this._extra).length === 0 && this._cardId === null
     let fd = null
     try {
@@ -2026,7 +2031,7 @@ export class Library {
    * What changed since (epoch, v): null when that version cannot be proved (not an
    * epoch of this log, outside its range, below the horizon): then the full tracks.
    * Else { version, epoch, changed: [ids in Map order], removed: [ids],
-   * covers: { track: [ids], album: [ids] } }; an id deleted and made again since is
+   * covers: { track: [ids], album: [ids], artist: [ids] } }; an id deleted and made again since is
    * in both lists. The entries are read now.
    */
   changesSince (epoch, v) {
@@ -2067,7 +2072,7 @@ export class Library {
       }
     }
     removed.reverse()
-    const covers = { track: [], album: [] }
+    const covers = { track: [], album: [], artist: [] }
     for (const [ck, cv] of this._coverV) if (cv > v) pushCover(covers, ck)
     for (const [ck, cv] of this._coverTombs) if (cv > v) pushCover(covers, ck)
     return { version: this.version, epoch: this.epoch, changed, removed, covers }

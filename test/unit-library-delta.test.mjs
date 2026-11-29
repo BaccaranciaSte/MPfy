@@ -494,7 +494,7 @@ test('after one transcode becomes ready, a delta=1 request carries that one trac
     assert.deepEqual(a.delta, { shared: true, user: true })
     assert.equal(a.tracks.changed[0].qualities.low, true)
     assert.deepEqual(a.tracks.removed, [])
-    assert.deepEqual(a.covers, { track: {}, album: {}, playlist: {} })
+    assert.deepEqual(a.covers, { track: {}, album: {}, artist: {}, playlist: {} })
     assert.deepEqual([a.playlists, a.likes, a.recents], [{ changed: [], removed: [] }, { added: [], removed: [] }, null], 'nothing moved in the user part: an empty delta')
     assert.ok(r.body.length < 2000, 'a small answer: ' + r.body.length + ' bytes')
   } finally {
@@ -1025,7 +1025,7 @@ test('apps that read no deltas: today\'s answer, have, 304, HEAD, a request with
   const api = http.createServer(createApiHandler(ctx))
   const admin = http.createServer(createAdminHandler({
     clients: app.clients, transport: () => null, serverPublicKey: app.serverPublicKey, jobs: app.jobs, source: app.source, fingerprints: app.fingerprints,
-    sevenZip: app.sevenZip, details: app.details, lyrics: app.lyrics, comments: app.comments, extraHosts: new Set(), legacyLibrary: counter
+    sevenZip: app.sevenZip, details: app.details, artistPhotos: app.artistPhotos, lyrics: app.lyrics, comments: app.comments, extraHosts: new Set(), legacyLibrary: counter
   }))
   await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve))
   await new Promise((resolve) => admin.listen(0, '127.0.0.1', resolve))
@@ -1279,7 +1279,7 @@ test('delta answers: the key order, epochs always, the shared part null when it 
   assert.deepEqual(a.delta, { shared: false, user: false }, 'nothing held: the whole parts')
   assert.equal(first.body.toString(), JSON.stringify(a))
   assert.equal(first.headers.etag, 'W/"owner.' + a.version + '.' + a.userVersion + '.' + a.epochs.shared + '.' + a.epochs.user + '"')
-  assert.deepEqual(Object.keys(a.covers), ['track', 'album', 'playlist'])
+  assert.deepEqual(Object.keys(a.covers), ['track', 'album', 'artist', 'playlist'])
   const q = (x, extra = '') => '?delta=1&have=' + x.version + '&he=' + x.epochs.shared + '&uv=' + x.userVersion + '&ue=' + x.epochs.user + extra
 
   // Nothing moved: a 304 with the tag; without it, null tracks and an empty user delta.
@@ -1311,7 +1311,7 @@ test('delta answers: the key order, epochs always, the shared part null when it 
   const most = json(await get(q(a)))
   assert.equal(most.delta.shared, false)
   assert.equal(most.tracks.length, 4)
-  assert.deepEqual(Object.keys(most.covers), ['track', 'album', 'playlist'])
+  assert.deepEqual(Object.keys(most.covers), ['track', 'album', 'artist', 'playlist'])
 
   // Malformed values are not known: that part whole, never an error.
   const b = json(await get('?delta=1'))
