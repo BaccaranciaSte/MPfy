@@ -247,6 +247,8 @@ test('link: request() speaks HTTP/1.1 over a channel: JSON, a body, a 3 MB answe
   assert.equal(r3.status, 200)
   assert.ok(Buffer.from(r3.body).equals(big), 'every byte of the 3 MB answer, in order')
 
+  // An answer bigger than the caller takes is refused, not kept in memory.
+  await assert.rejects(link.request('GET', '/big', { maxBytes: 1024 * 1024 }), (err) => err.code === 'BAD_RESPONSE')
   const r4 = await link.request('GET', '/chunked')
   assert.equal(Buffer.from(r4.body).toString(), 'abc', 'chunked answer decoded')
 

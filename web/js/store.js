@@ -130,7 +130,9 @@ function normCovers(c) {
 
 const normPlaylist = (p) => ({ ...p, trackIds: arr(p.trackIds), description: p.description || '' });
 const okTrack = (t) => t && typeof t.id === 'string';
-const okPlaylist = (p) => p && typeof p.id === 'string';
+// A playlist's id becomes part of an address (/playlist/<id>): a source cannot make it a path.
+const PLAYLIST_ID = /^[A-Za-z0-9_:~-][\w.:~-]{0,127}$/;
+const okPlaylist = (p) => p && typeof p.id === 'string' && PLAYLIST_ID.test(p.id);
 const okRecent = (r) => r && typeof r.trackId === 'string';
 
 /** { name, named, details }: details is the owner's "Cerca i dettagli in rete", null when the source does not say. */

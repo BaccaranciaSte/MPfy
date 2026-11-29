@@ -123,6 +123,8 @@ const STATUS_INTERVAL = 5000
 // reports no round trip of its own.
 const PING_EVERY_TICKS = 3
 const REQUEST_TIMEOUT = 10000
+// The biggest answer request() keeps in memory (a person's photo and card are far below it).
+const MAX_ANSWER_BYTES = 16 * 1024 * 1024
 const STREAM_WAIT = 6000
 
 function linkError (code, message, detail = null) {
@@ -453,9 +455,10 @@ export class MPfyLink extends Emitter {
 
   /**
    * A small HTTP/1.1 request to the source over its own channel.
+   * An answer bigger than `maxBytes` (head and body) is refused: BAD_RESPONSE.
    * @returns {Promise<{ status: number, headers: object, body: Uint8Array }>}
    */
-  async request (method, path, { headers = {}, body = null, timeout = REQUEST_TIMEOUT } = {}) {
+  async request (method, path, { headers = {}, body = null, timeout = REQUEST_TIMEOUT, maxBytes = MAX_ANSWER_BYTES } = {}) {
     const started = Date.now()
     const { head, payload } = buildRequest(method, path, headers, body)
     const stream = await this.openStream({ timeout })
@@ -475,7 +478,13 @@ export class MPfyLink extends Emitter {
         }
       }
       const timer = setTimeout(() => finish(linkError('TIMEOUT', 'Fonte non raggiungibile', 'TIMEOUT')), left)
-      stream.on('data', (d) => chunks.push(d))
+      let got = 0
+      stream.on('data', (d) => {
+        // A source is another person's machine: an answer with no end is not kept in memory.
+        got += d.byteLength
+        if (got > maxBytes) return finish(linkError('BAD_RESPONSE', 'Risposta non valida', 'TOO_LARGE'))
+        chunks.push(d)
+      })
       stream.on('end', () => {
         let res
         try {

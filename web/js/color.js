@@ -16,7 +16,7 @@ const persist = debounce(() => {
 }, 2000);
 
 /** Already known color for a cover, or null (lets a header paint the right color immediately). */
-export const cachedColor = (coverId) => (coverId && saved[coverId]) || null;
+export const cachedColor = (coverId) => (typeof coverId === 'string' && Object.prototype.hasOwnProperty.call(saved, coverId) && Array.isArray(saved[coverId]) ? saved[coverId] : null);
 
 function rgbToHsl([r, g, b]) {
   r /= 255; g /= 255; b /= 255;

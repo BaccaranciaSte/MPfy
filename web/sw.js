@@ -285,14 +285,22 @@ self.addEventListener('message', (event) => {
   else if (type === 'clear-covers') event.waitUntil(caches.delete(COVERS).then(() => reply(event, { type, ok: true }), () => reply(event, { type, ok: false })));
 });
 
-let coverPuts = 0;
+// The first cover of a worker's life trims too: a worker is restarted often, and a count from
+// zero each time would never reach 50.
+let coverPuts = 49;
+// Only pictures are kept, and none bigger than this: the cache is one for every source, and a
+// source is another person's machine.
+const COVER_MAX_BYTES = 8 * 1024 * 1024;
+const isPicture = (res) => /^image\//i.test(res.headers.get('Content-Type') || '');
 // A source answers ?size=small with the original image until its background job has made the
 // 160 px version. Such a big "small" answer is kept, but fetched again now and then.
 const SMALL_MAX_BYTES = 64 * 1024;
 const RECHECK_MS = 3600 * 1000;
 
 async function putCover(cache, key, res, size) {
+  if (!isPicture(res)) return;
   const body = await res.arrayBuffer();
+  if (body.byteLength > COVER_MAX_BYTES) return;
   const headers = new Headers(res.headers);
   headers.delete('Content-Encoding');
   headers.set('Content-Length', String(body.byteLength));
@@ -376,6 +384,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   const path = url.pathname;
 
+  // An address under /s/ is data from a source, never a page to open.
+  if (req.mode === 'navigate' && path.startsWith('/s/')) {
+    event.respondWith(new Response('', { status: 404 }));
+    return;
+  }
   const cover = COVER_PATH.exec(path);
   if (cover) {
     const asked = url.searchParams.get('size');

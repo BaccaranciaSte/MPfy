@@ -332,11 +332,15 @@ test('forwarder and meter: a stream the player holds back measures the link, not
   pipeForward({ socket, stream, head: B('GET /api/stream/x HTTP/1.1\r\nHost: 127.0.0.1:8091\r\n\r\n'), rest: B(''), req: { body: 'none' }, flow: meter.flow() })
   const tick = () => new Promise((resolve) => setImmediate(resolve))
   const chunk = Buffer.alloc(16384)
+  // The answer begins with its head (the forwarder reads it whole before it passes a byte on):
+  // the first 16 KB are the head and the music after it.
+  const head = B('HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\n\r\n')
+  const first = Buffer.concat([head, chunk.subarray(head.length)])
 
   // The link delivers 16 KB every 10 ms (13 Mbit/s) to a reader that keeps up.
   for (let i = 0; i < 101; i++) {
     now += 10
-    stream.push(chunk)
+    stream.push(i === 0 ? first : chunk)
     await tick()
   }
   assert.equal(meter.kbps(), 13107)
@@ -370,7 +374,9 @@ test('forwarder and meter: a stream the player holds back measures the link, not
   }
   // 2010 ms of busy time: 1010 ms at 13 107 kbps and 1000 ms at 26 214 kbps.
   assert.equal(meter.kbps(), 19628)
-  assert.equal(socket.received, 165 * 16384 + 101 * 32768, 'every byte reached the reader')
+  // Plus the two lines the forwarder adds to the answer's head (no sniffing, no document).
+  const added = 'X-Content-Type-Options: nosniff'.length + 2 + "Content-Security-Policy: sandbox; default-src 'none'".length + 2
+  assert.equal(socket.received, 165 * 16384 + 101 * 32768 + added, 'every byte reached the reader')
   stream.push(null)
   await tick()
   socket.destroy()
