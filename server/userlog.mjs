@@ -1398,6 +1398,8 @@ export class UserLog {
         this._truncate(out.partial)
         logError(path.basename(this.file) + ': a last line cut short dropped')
       } catch (err) {
+        // Appending now would glue this run's changes to the half line.
+        this.broken = true
         logError(path.basename(this.file) + ': a last line cut short not dropped: ' + err.message)
       }
     }
@@ -1870,6 +1872,8 @@ export class UserLog {
       this._truncate(at)
       logError(path.basename(this.file) + ': ' + reason + ' at byte ' + at + ', the rest kept in ' + path.basename(aside))
     } catch (err) {
+      // Appending after a line that is not trusted: the next start would cut this run's changes away.
+      this.broken = true
       logError(path.basename(this.file) + ': ' + reason + ' at byte ' + at + ', not cut: ' + err.message)
     }
   }

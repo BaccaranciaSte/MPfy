@@ -623,9 +623,15 @@ export class ChatStore {
       data = Buffer.concat([h, data])
     }
     const start = conv.exists ? conv.bytes : 0
-    const fh = await fs.promises.open(conv.file, conv.exists ? 'a' : 'w', 0o600)
+    // 'wx': a conversation not known here whose file is there was not read at the start (a read
+    // error): its messages are never written over.
+    const fh = await fs.promises.open(conv.file, conv.exists ? 'a' : 'wx', 0o600)
     try {
-      await fh.write(data, 0, data.length)
+      for (let done = 0; done < data.length;) {
+        const { bytesWritten } = await fh.write(data, done, data.length - done)
+        if (bytesWritten <= 0) throw new Error('short write: ' + done + ' of ' + data.length + ' bytes')
+        done += bytesWritten
+      }
       if (durable && this.sync) await fh.sync()
     } catch (err) {
       try {

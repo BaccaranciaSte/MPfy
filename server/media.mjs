@@ -16,6 +16,9 @@ import { loudFromTags } from '../web/js/loudness.js'
 
 export const HEAD_BYTES = 4096
 export const MAX_COVER_BYTES = 16 * 1024 * 1024
+// A picture is decoded whole to make its smaller sizes: a few MB that declare 30000 x 30000
+// pixels would ask ffmpeg for gigabytes on the phone. 64 MP is an 8000 x 8000 cover.
+export const MAX_COVER_PIXELS = 64 * 1000 * 1000
 
 export const UNKNOWN_ARTIST = 'Artista sconosciuto'
 export const UNKNOWN_ALBUM = 'Album sconosciuto'
@@ -233,6 +236,54 @@ export function sniffImage (data) {
 }
 
 /**
+ * The width and height an image declares, or null when its header does not say (ffmpeg will
+ * not decode it either). JPEG: the first frame header; PNG: IHDR; WebP: VP8, VP8L or VP8X.
+ * @returns {{ width: number, height: number }|null}
+ */
+export function imageSize (data, ext = sniffImage(data)) {
+  try {
+    if (ext === 'png') {
+      if (data.length < 24 || ascii(data, 12, 4) !== 'IHDR') return null
+      return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) }
+    }
+    if (ext === 'jpg') {
+      for (let i = 2; i + 4 <= data.length;) {
+        if (data[i] !== 0xff) return null
+        const m = data[i + 1]
+        if (m === 0xff) { i++; continue } // fill bytes
+        if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue }
+        if (m === 0xd9 || m === 0xda) return null
+        const len = data.readUInt16BE(i + 2)
+        if (len < 2) return null
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+          if (i + 9 > data.length) return null
+          return { width: data.readUInt16BE(i + 7), height: data.readUInt16BE(i + 5) }
+        }
+        i += 2 + len
+      }
+      return null
+    }
+    if (ext === 'webp') {
+      if (data.length < 30) return null
+      const kind = ascii(data, 12, 4)
+      if (kind === 'VP8X') return { width: 1 + data.readUIntLE(24, 3), height: 1 + data.readUIntLE(27, 3) }
+      if (kind === 'VP8L') {
+        const b = data.readUInt32LE(21)
+        return { width: 1 + (b & 0x3fff), height: 1 + ((b >>> 14) & 0x3fff) }
+      }
+      if (kind === 'VP8 ') return { width: data.readUInt16LE(26) & 0x3fff, height: data.readUInt16LE(28) & 0x3fff }
+    }
+  } catch {}
+  return null
+}
+
+/** Does the picture declare more pixels than a cover may have? */
+export function tooManyPixels (data, ext) {
+  const size = imageSize(data, ext)
+  return size !== null && size.width * size.height > MAX_COVER_PIXELS
+}
+
+/**
  * The parts of an image that make the picture: metadata is left out, so the same
  * cover with another EXIF date (the NEA album has three of those) is one cover.
  * JPEG: APP1 (EXIF, XMP), APP12, APP13 (IPTC) and COM go; APP0, ICC (APP2) and
@@ -312,6 +363,7 @@ export function saveCoverBytes (data, coversDir) {
   if (!data || data.length === 0 || data.length > MAX_COVER_BYTES) return null
   const ext = sniffImage(data)
   if (ext === null || !COVER_MIME[ext]) return null
+  if (tooManyPixels(data, ext)) return null
   const hash = crypto.createHash('sha256')
   for (const part of coverHashParts(data, ext)) hash.update(part)
   const coverId = hash.digest('hex').slice(0, 24)

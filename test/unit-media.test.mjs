@@ -453,10 +453,10 @@ test('cover id: the same picture with other metadata is one cover, another pictu
   // The stored file is the bytes first seen, untouched.
   assert.deepEqual(fs.readFileSync(path.join(dir, a + '.jpg')), jpeg({ exif: 'DateTime 2025:01:01' }))
 
-  const p1 = saveCoverBytes(png([['IHDR', 'header'], ['tEXt', 'Comment\0one'], ['IDAT', 'pixels'], ['IEND', '']]), dir)
-  const p2 = saveCoverBytes(png([['IHDR', 'header'], ['tIME', '1234567'], ['IDAT', 'pixels'], ['IEND', '']]), dir)
+  const p1 = saveCoverBytes(png([['IHDR', '\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0'], ['tEXt', 'Comment\0one'], ['IDAT', 'pixels'], ['IEND', '']]), dir)
+  const p2 = saveCoverBytes(png([['IHDR', '\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0'], ['tIME', '1234567'], ['IDAT', 'pixels'], ['IEND', '']]), dir)
   assert.equal(p2, p1, 'PNG text and time chunks')
-  assert.notEqual(saveCoverBytes(png([['IHDR', 'header'], ['IDAT', 'pixelz'], ['IEND', '']]), dir), p1)
+  assert.notEqual(saveCoverBytes(png([['IHDR', '\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0'], ['IDAT', 'pixelz'], ['IEND', '']]), dir), p1)
 
   // A JPEG that does not walk is hashed whole, never refused.
   const broken = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff]), Buffer.from('short')])

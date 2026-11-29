@@ -41,7 +41,7 @@ import { Readable } from 'node:stream'
 import { isTrackId, LIBRARY_FILE_RE, TRANSCODE_FILE_RE, LEVELS } from './ids.mjs'
 import { Disk, cardFloor } from './disk.mjs'
 import { apiError } from './errors.mjs'
-import { renameSyncRetry, fsyncDirSync, asidePath, unlinkQuiet, log, logError } from './util.mjs'
+import { renameSyncRetry, fsyncDirSync, asidePath, unlinkQuiet, writeAllBytesSync, log, logError } from './util.mjs'
 
 export const SHARDS = 256
 export const VOLUME_RE = /^[0-9A-Za-z][0-9A-Za-z-]{0,35}$/
@@ -668,7 +668,9 @@ export class Places extends EventEmitter {
         try {
           names = await read(path.join(top, ab))
         } catch (err) {
-          if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') complete = false
+          // A folder the top listing named and that is not there any more: on a card that is
+          // the card going away mid-listing, never "no files" (its tracks would be deleted).
+          if (place.kind === 'card' || (err.code !== 'ENOENT' && err.code !== 'ENOTDIR')) complete = false
           continue
         }
         place._made.add(path.join(top, ab))
@@ -976,7 +978,7 @@ export class Places extends EventEmitter {
         const buf = from.kind === 'internal' ? await this.readAt(from, src, pos, CHUNK) : await this.readAt(from, src, pos, CHUNK)
         hash.update(buf)
         if (to.kind === 'internal') {
-          if (buf.length > 0) fs.writeSync(fd, buf)
+          if (buf.length > 0) writeAllBytesSync(fd, buf)
         } else if (buf.length > 0) {
           sinceFlush += buf.length
           const flush = sinceFlush >= FLUSH_EVERY

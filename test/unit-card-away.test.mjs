@@ -338,6 +338,17 @@ test('card away: a card mounted right after the start\'s check is seen by the fo
   await waitFor(() => s.app.places.card.state === 'ready', { what: 'ready by the event', timeout: 4000 })
 })
 
+test('card away: a card that goes while its folders are listed (the rest answer "not there") drops none of its tracks', async (t) => {
+  const { c, dir, env, tracks } = await withTracks(t, 3)
+  const gone = new Set(tracks.slice(1).map((tr) => tr.id.slice(0, 2)))
+  // The top folder was listed, then the card left: every folder after the first is ENOENT.
+  env.st.fail = (op, p) => (op === 'readdir' && gone.has(path.basename(p)) && p.includes(path.join('MPfy', 'library')) ? 'ENOENT' : null)
+  const lines = logLines(dir).length
+  const s = await startWithCard(c, env, dir)
+  assert.equal(s.app.library.tracks.size, 3, 'none dropped')
+  assert.equal(tombstones(logLines(dir).slice(lines)).length, 0)
+})
+
 test('card away: a shard of the card unreadable at the start drops none of its tracks', async (t) => {
   const { c, dir, env, tracks } = await withTracks(t, 3)
   const bad = tracks[0].id.slice(0, 2)

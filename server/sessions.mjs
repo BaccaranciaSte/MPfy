@@ -25,6 +25,12 @@ const HOUR = 60 * 60 * 1000
 const UNFINISHED_TTL = 24 * HOUR
 const FINISHED_TTL = HOUR
 const IDLE_MS = HOUR
+// A session nobody is writing to and untouched for this long holds no room on the disk any more
+// (its bytes already written still count as used): four sessions of 4 GB opened and left there
+// would otherwise stop every upload and every background job for a day.
+const RESERVE_IDLE_MS = 15 * 60 * 1000
+// A chunk that stops arriving is let go; the session stays, to be continued.
+const CHUNK_STALL_MS = 5 * 60 * 1000
 const PER_PROFILE = 4
 const MEMBERS_TOTAL = 16
 
@@ -50,6 +56,7 @@ export class UploadSessions {
     this.isOwner = isOwner
     this.finish = finish
     this.now = now
+    this.chunkStallMs = CHUNK_STALL_MS
     this._s = new Map() // id -> { rec, hash, hashedTo, lock, gen, current, processing, pipeline, cancelled }
   }
 
@@ -124,8 +131,10 @@ export class UploadSessions {
   /** What the unfinished sessions (but `exclude`) still have to send. */
   reservedBytes (exclude = null) {
     let sum = 0
+    const now = this.now()
     for (const s of this._s.values()) {
       if (s.rec.done || s.rec.id === exclude) continue
+      if (s.current === null && !s.processing && now - s.rec.updatedAt >= RESERVE_IDLE_MS) continue
       sum += Math.max(0, s.rec.size - s.rec.offset)
     }
     return sum
@@ -302,9 +311,17 @@ export class UploadSessions {
     const fh = await fs.promises.open(this._part(rec.id), 'r+')
     let pos = rec.offset
     let failure = null
+    let stall = null
+    const waitMore = () => {
+      clearTimeout(stall)
+      stall = setTimeout(() => req.destroy(), this.chunkStallMs)
+      stall.unref()
+    }
     try {
       await fh.truncate(rec.offset)
+      waitMore()
       for await (const chunk of req) {
+        waitMore()
         if (pos + chunk.length > rec.offset + len) throw new HttpError(400, 'Dati oltre la fine del file')
         let done = 0
         while (done < chunk.length) {
@@ -318,6 +335,7 @@ export class UploadSessions {
     } catch (err) {
       failure = err
     } finally {
+      clearTimeout(stall)
       try { await fh.sync() } catch {}
       await fh.close().catch(() => {})
     }

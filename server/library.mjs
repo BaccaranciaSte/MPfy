@@ -164,7 +164,7 @@ export class Library {
   /**
    * @param {object} opts
    * @param {string} opts.dataDir
-   * @param {() => Set<string>} [opts.extraCoverIds]  covers used elsewhere (playlist covers)
+   * @param {() => Set<string>|null} [opts.extraCoverIds]  covers used elsewhere (playlist covers); null: not known now
    * @param {number} [opts.goneRetryMs]  how often a held file in `gone` is tried again
    * @param {boolean} [opts.holdStart=false]  open() leaves the start's changes open: the
    *   caller ends them with finishStart() once the derived state (transcodes, lyrics) is known
@@ -868,6 +868,8 @@ export class Library {
     this.places.setListed(card, 'ready')
     const ids = []
     for (const t of this.tracks.values()) if (this._place[t[SLOT]] !== CODE.internal || back.includes(t.id)) ids.push(t.id)
+    // The waits above gave the card time to go away again: what it does not hold is then unknown.
+    if (!card.ready) lost.length = 0
     this.batch(() => {
       for (const id of lost) {
         const t = this.tracks.get(id)
@@ -1097,7 +1099,10 @@ export class Library {
     for (const t of this.tracks.values()) if (t.coverId) embedded.add(t.coverId)
     const used = new Set(embedded)
     for (const id of this._customCoverIds()) used.add(id)
-    for (const id of this.extraCoverIds()) used.add(id)
+    const extra = this.extraCoverIds()
+    // null: the covers used elsewhere are not known this run (a person's log not read).
+    if (extra === null) return
+    for (const id of extra) used.add(id)
     // Playlist covers of an older db.json, not in users/ yet.
     if (this.legacyUserData !== null) {
       for (const entry of Object.values(this.legacyUserData.covers.playlist)) {
@@ -2451,7 +2456,9 @@ export class Library {
 
   _coverInUse (coverId) {
     if (this.isEmbeddedCover(coverId)) return true
-    return this._customCoverIds().has(coverId) || this.extraCoverIds().has(coverId)
+    if (this._customCoverIds().has(coverId)) return true
+    const extra = this.extraCoverIds()
+    return extra === null || extra.has(coverId)
   }
 
   /** Delete a cover's files when nothing references it any more. */

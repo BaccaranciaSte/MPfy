@@ -89,6 +89,23 @@ export function fsyncDirSync (dir) {
 }
 
 /**
+ * Every byte of `buf` at the file's position, or a throw. One write may take less than it was
+ * given (a disk that fills up): a short file must never be renamed over a whole one.
+ */
+export function writeAllBytesSync (fd, buf) {
+  let done = 0
+  while (done < buf.length) {
+    const n = fs.writeSync(fd, buf, done, buf.length - done)
+    if (n <= 0) {
+      const err = new Error('short write: ' + done + ' of ' + buf.length + ' bytes')
+      err.code = 'ENOSPC'
+      throw err
+    }
+    done += n
+  }
+}
+
+/**
  * Write a file atomically: write a temp file next to it, fsync, rename over the
  * target, fsync the directory. A crash leaves either the old or the new content.
  */
@@ -96,7 +113,7 @@ export function writeAtomicSync (file, data, mode = 0o600) {
   const tmp = file + '.tmp'
   const fd = fs.openSync(tmp, 'w', mode)
   try {
-    fs.writeSync(fd, typeof data === 'string' ? Buffer.from(data, 'utf8') : data)
+    writeAllBytesSync(fd, typeof data === 'string' ? Buffer.from(data, 'utf8') : data)
     fs.fsyncSync(fd)
   } finally {
     fs.closeSync(fd)

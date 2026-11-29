@@ -28,6 +28,7 @@ const FINAL = new Set(['done', 'failed'])
 // The .lrc texts of entries waiting for their uploader's choice (in memory: a
 // restart loses them, the choice itself is kept).
 const MAX_PENDING_LYRICS = 200
+const MAX_WAITING_PER_PROFILE = 8
 
 function extOf (name) {
   const base = baseName(name)
@@ -165,6 +166,10 @@ export class Archives {
     if (kind !== 'zip' && !this.sevenZip.supports(kind)) {
       throw new HttpError(415, 'Formato non supportato', 'unsupported_archive')
     }
+    // As for the upload sessions: one profile cannot fill the queue and the list of archives.
+    let own = 0
+    for (const r of this._recs.values()) if (r.profileId === caller.actor && !FINAL.has(r.state)) own++
+    if (own >= MAX_WAITING_PER_PROFILE) throw new HttpError(429, 'Troppi archivi in attesa', 'too_many_uploads')
     const id = newId16()
     const now = Date.now()
     const rec = {

@@ -49,8 +49,17 @@ export function refuseRestOfBody (req, res) {
   })
 }
 
-/** Read a whole (small) body as bytes; 413 above `limit`. */
-export function readBody (req, limit) {
+// A body that stops arriving is let go: without this a client that sends almost all of
+// a 4 MB body and then nothing would hold it in memory for as long as its link lives.
+let bodyIdleMs = 30000
+/** The wait between two pieces of a small body (tests shorten it). Returns the old one. */
+export function setBodyIdleMs (ms) {
+  const was = bodyIdleMs
+  bodyIdleMs = ms
+  return was
+}
+
+function collectBody (req, limit) {
   return new Promise((resolve, reject) => {
     const declared = req.headers['content-length']
     if (declared !== undefined && Number(declared) > limit) {
@@ -60,14 +69,24 @@ export function readBody (req, limit) {
     const chunks = []
     let size = 0
     let done = false
+    let timer = null
     const finish = (err, value) => {
       if (done) return
       done = true
+      clearTimeout(timer)
       req.off('data', ondata)
       req.off('end', onend)
       req.off('error', onerror)
       if (err) reject(err)
       else resolve(value)
+    }
+    const wait = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        req.pause()
+        finish(new HttpError(408, 'Richiesta scaduta'))
+      }, bodyIdleMs)
+      timer.unref()
     }
     const ondata = (chunk) => {
       size += chunk.length
@@ -77,57 +96,31 @@ export function readBody (req, limit) {
         return
       }
       chunks.push(chunk)
+      wait()
     }
     const onend = () => finish(null, Buffer.concat(chunks))
     const onerror = () => finish(new HttpError(400, 'Richiesta interrotta'))
     req.on('data', ondata)
     req.on('end', onend)
     req.on('error', onerror)
+    wait()
   })
 }
 
+/** Read a whole (small) body as bytes; 413 above `limit`, 408 when it stops arriving. */
+export function readBody (req, limit) {
+  return collectBody(req, limit)
+}
+
 /** Read and parse a JSON body (any content type; the origin checks protect POSTs). */
-export function readJson (req, limit = MAX_JSON_BODY) {
-  return new Promise((resolve, reject) => {
-    const declared = req.headers['content-length']
-    if (declared !== undefined && Number(declared) > limit) {
-      reject(new HttpError(413, 'Richiesta troppo grande'))
-      return
-    }
-    const chunks = []
-    let size = 0
-    let done = false
-    const finish = (err, value) => {
-      if (done) return
-      done = true
-      req.off('data', ondata)
-      req.off('end', onend)
-      req.off('error', onerror)
-      if (err) reject(err)
-      else resolve(value)
-    }
-    const ondata = (chunk) => {
-      size += chunk.length
-      if (size > limit) {
-        req.pause()
-        finish(new HttpError(413, 'Richiesta troppo grande'))
-        return
-      }
-      chunks.push(chunk)
-    }
-    const onend = () => {
-      if (size === 0) return finish(null, {})
-      try {
-        finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8')))
-      } catch {
-        finish(new HttpError(400, 'JSON non valido'))
-      }
-    }
-    const onerror = () => finish(new HttpError(400, 'Richiesta interrotta'))
-    req.on('data', ondata)
-    req.on('end', onend)
-    req.on('error', onerror)
-  })
+export async function readJson (req, limit = MAX_JSON_BODY) {
+  const body = await collectBody(req, limit)
+  if (body.length === 0) return {}
+  try {
+    return JSON.parse(body.toString('utf8'))
+  } catch {
+    throw new HttpError(400, 'JSON non valido')
+  }
 }
 
 /** A JSON body must be an object for our endpoints (413 above `limit`). */

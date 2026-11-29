@@ -71,6 +71,7 @@ export class CommentsStore {
     this._byAuthor = new Map() // profileId -> Set of comment ids
     this._cache = new Map() // trackId -> newest-first list, least recently used first
     this._due = new Set() // trackIds whose file is to be written
+    this._unread = new Set() // trackIds whose file is there and could not be read
     this._timer = null
     this._closed = false
     /** Files written (tests). */
@@ -156,10 +157,28 @@ export class CommentsStore {
       return hit
     }
     let raw = null
+    let text = null
     try {
-      raw = JSON.parse(fs.readFileSync(this.fileOf(trackId), 'utf8'))
+      text = fs.readFileSync(this.fileOf(trackId), 'utf8')
     } catch (err) {
-      if (err.code !== 'ENOENT') logError('comments of ' + trackId + ' not readable (' + err.message + '), read as none')
+      if (err.code !== 'ENOENT') {
+        // Not read is not "none": nothing is forgotten and nothing is written over (_mayWrite).
+        logError('comments of ' + trackId + ' not readable (' + err.message + ')')
+        this._unread.add(trackId)
+        return []
+      }
+    }
+    this._unread.delete(trackId)
+    if (text !== null) {
+      try {
+        raw = JSON.parse(text)
+      } catch (err) {
+        const aside = this.fileOf(trackId) + '.corrupt-' + Date.now()
+        try {
+          fs.renameSync(this.fileOf(trackId), aside)
+        } catch {}
+        logError('comments of ' + trackId + ' not valid (' + err.message + '), kept in ' + path.basename(aside))
+      }
     }
     const list = []
     const authors = new Set()
@@ -184,6 +203,11 @@ export class CommentsStore {
     this._remember(trackId, list)
     if (changed) this._changed(trackId)
     return list
+  }
+
+  // A change to a track whose comments could not be read would write over them.
+  _mayWrite (trackId) {
+    if (this._unread.has(trackId)) throw new Error('comments of ' + trackId + ' not readable, not changed')
   }
 
   _remember (trackId, list) {
@@ -274,6 +298,7 @@ export class CommentsStore {
     const owner = this.index.get(id)
     if (owner !== null && (owner[0] !== trackId || owner[1] !== pid)) throw apiError('bad_comment')
     const list = this._list(trackId)
+    this._mayWrite(trackId)
     const mine = list.find((c) => c.from === pid)
     if (mine !== undefined) {
       // One per person: the newer time takes the place of the text, the id stays.
@@ -300,6 +325,7 @@ export class CommentsStore {
     if (where === null) throw apiError('comment_gone')
     const trackId = where[0]
     const list = this._list(trackId)
+    this._mayWrite(trackId)
     const i = list.findIndex((c) => c.id === id)
     if (i === -1 || this.isRemoved(list[i].from)) throw apiError('comment_gone')
     if (list[i].from !== pid && !owner) throw apiError('forbidden')

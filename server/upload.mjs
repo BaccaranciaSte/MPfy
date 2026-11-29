@@ -14,6 +14,9 @@ import { pipeline } from 'node:stream/promises'
 import { once } from 'node:events'
 import { HttpError, apiError } from './errors.mjs'
 import { HEAD_BYTES } from './media.mjs'
+
+// A phone that lost its network mid-upload: after this long with no byte, the request is let go.
+export const UPLOAD_STALL_MS = 5 * 60 * 1000
 import { unlinkQuietAsync } from './util.mjs'
 
 export const MAX_UPLOAD_BYTES = 600 * 1024 * 1024
@@ -32,20 +35,21 @@ export function tooLargeError (maxBytes) {
  * @param {string} opts.tmpDir
  * @param {number} opts.maxBytes
  * @param {import('./disk.mjs').Disk} [opts.disk]
+ * @param {number} [opts.stallMs]  how long with no byte before the upload is let go (408)
  */
-export async function receiveUpload (req, { tmpDir, maxBytes, disk = null }) {
+export async function receiveUpload (req, { tmpDir, maxBytes, disk = null, stallMs = UPLOAD_STALL_MS }) {
   const declared = req.headers['content-length']
   if (declared !== undefined && Number(declared) > maxBytes) throw tooLargeError(maxBytes)
   const length = declared === undefined ? null : Number(declared) || 0
   const hold = disk !== null && length !== null ? disk.hold(length) : null
   try {
-    return await receive(req, { tmpDir, maxBytes, disk, length, hold })
+    return await receive(req, { tmpDir, maxBytes, disk, length, hold, stallMs })
   } finally {
     if (hold !== null) hold.release()
   }
 }
 
-async function receive (req, { tmpDir, maxBytes, disk, length, hold }) {
+async function receive (req, { tmpDir, maxBytes, disk, length, hold, stallMs }) {
   if (hold !== null) await disk.check(length, hold)
 
   const tmp = path.join(tmpDir, 'up-' + crypto.randomBytes(8).toString('hex') + '.part')
@@ -55,8 +59,17 @@ async function receive (req, { tmpDir, maxBytes, disk, length, hold }) {
   let size = 0
   let nextDiskCheck = DISK_CHECK_EVERY
 
+  // The room held for the declared length is given back when nothing arrives any more.
+  let stall = null
+  const waitMore = () => {
+    clearTimeout(stall)
+    stall = setTimeout(() => meter.destroy(new HttpError(408, 'Caricamento scaduto')), stallMs)
+    stall.unref()
+  }
+
   const meter = new Transform({
     transform (chunk, encoding, callback) {
+      waitMore()
       size += chunk.length
       if (size > maxBytes) {
         callback(tooLargeError(maxBytes))
@@ -90,6 +103,7 @@ async function receive (req, { tmpDir, maxBytes, disk, length, hold }) {
     if (!req.complete) meter.destroy(new HttpError(400, 'Caricamento interrotto'))
   }
   req.on('close', onclose)
+  waitMore()
   req.pipe(meter)
   try {
     await pipeline(meter, file)
@@ -102,6 +116,7 @@ async function receive (req, { tmpDir, maxBytes, disk, length, hold }) {
     if (err && err.code === 'ENOSPC') throw apiError('disk_full')
     throw new HttpError(400, 'Caricamento interrotto')
   } finally {
+    clearTimeout(stall)
     req.off('close', onclose)
   }
 

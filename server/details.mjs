@@ -28,7 +28,7 @@
 
 import path from 'node:path'
 import { albumIdOf, isCoverId } from './ids.mjs'
-import { saveCoverBytes, sniffImage, MAX_COVER_BYTES, UNKNOWN_ARTIST, UNKNOWN_ALBUM, TAGLESS_FIELDS } from './media.mjs'
+import { saveCoverBytes, sniffImage, tooManyPixels, MAX_COVER_BYTES, UNKNOWN_ARTIST, UNKNOWN_ALBUM, TAGLESS_FIELDS } from './media.mjs'
 import { writeJsonAtomicSync, readJsonFile, log, logError } from './util.mjs'
 import { differentVersions } from './versions.mjs'
 import { splitGenres } from '../web/js/genres.js'
@@ -1282,7 +1282,7 @@ export class Details {
     const res = await this._call('commons', url, {}, ctx)
     if (res.status === 404 || res.status === 400) return null
     if (res.status !== 200) throw new LookupFailed('Wikimedia Commons answered ' + res.status)
-    return res.body !== null && sniffImage(res.body) !== null ? res.body : null
+    return res.body !== null && sniffImage(res.body) !== null && !tooManyPixels(res.body) ? res.body : null
   }
 
   async _cachedGenres (cache, kind, id, ctx) {

@@ -163,6 +163,9 @@ export class Users {
     this.hooks = null
     this.opens = 0 // replays begun (checks)
     this._slots = new Map() // key -> Slot
+    // People whose log was there and could not be read at the start: never opened as new (the
+    // first change would write a new log over the old one), until a restart reads them.
+    this._unread = new Set()
     this._locks = new Map() // key -> a promise of the merge holding the person
     this._merging = Promise.resolve(true)
     this._closed = false
@@ -176,6 +179,7 @@ export class Users {
     let slot = this._slots.get(key)
     if (slot === undefined) {
       if (!isUserKey(key)) throw new Error('invalid user key')
+      if (this._unread.has(key)) throw new HttpError(500, INTERNAL)
       slot = new Slot(key, this._log(key))
       this._slots.set(key, slot)
     }
@@ -199,6 +203,7 @@ export class Users {
       try {
         this._loadKey(key)
       } catch (err) {
+        this._unread.add(key)
         logError('users/' + key + ': not read (' + err.message + ')')
       }
     }
@@ -559,6 +564,8 @@ export class Users {
   }
 
   playlistCoverIds () {
+    // Somebody's playlists are not known: no cover can be called unused.
+    if (this._unread.size > 0) return null
     const ids = new Set()
     for (const slot of this._slots.values()) {
       for (const id of slot.user !== null ? slot.user.p.coverIds() : unpackIds(slot.pc, 12)) ids.add(id)
