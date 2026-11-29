@@ -197,7 +197,7 @@ class PlaybackService : MediaLibraryService() {
     setForegroundServiceTimeoutMs(0)
     // Notification and lock screen artwork comes from the core too: same request headers.
     val artwork = DataSourceBitmapLoader.Builder(this)
-      .setDataSourceFactory(DefaultDataSource.Factory(this, DefaultHttpDataSource.Factory().setUserAgent("MPfy").setDefaultRequestProperties(CoreHost.requestHeaders)))
+      .setDataSourceFactory(DefaultDataSource.Factory(this, TokenHttp.Factory(DefaultHttpDataSource.Factory().setUserAgent("MPfy"))))
       .build()
     // Covers are content URIs of ArtProvider (Playback.artworkOf): DefaultDataSource reads them.
     session = MediaLibrarySession.Builder(this, player, Callback())

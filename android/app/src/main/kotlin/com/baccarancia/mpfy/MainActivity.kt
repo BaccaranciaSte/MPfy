@@ -558,6 +558,11 @@ class MainActivity : ComponentActivity(), BridgeHost {
         val range = request.requestHeaders.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
         return Folders.serve(ctx, request.method, path, range)
       }
+      // No worklet of ours on the port: whoever answers there is not the core, and the page
+      // would take its word (and its pages) for the core's.
+      if (!CoreHost.listening) {
+        return WebResourceResponse("text/plain", "utf-8", 503, "Service Unavailable", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
+      }
       Uploads.noteRequest(path)
       return null
     }

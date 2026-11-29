@@ -102,11 +102,12 @@ object Downloads {
     val appContext = ctx.applicationContext
     app = appContext
     // Through the P2P link a reconnect can take seconds: generous timeouts.
-    val http = DefaultHttpDataSource.Factory()
-      .setConnectTimeoutMs(30_000)
-      .setReadTimeoutMs(30_000)
-      .setUserAgent("MPfy")
-      .setDefaultRequestProperties(CoreHost.requestHeaders)
+    val http = TokenHttp.Factory(
+      DefaultHttpDataSource.Factory()
+        .setConnectTimeoutMs(30_000)
+        .setReadTimeoutMs(30_000)
+        .setUserAgent("MPfy"),
+    )
     DownloadManager(
       appContext,
       db(appContext),
@@ -363,6 +364,23 @@ class MPfyDownloadService : DownloadService(
  * [onMismatch] (key, served), which moves the download to that level's key.
  */
 @OptIn(UnstableApi::class)
+/**
+ * An HTTP data source to the core that reads the app's token when it opens (each worklet has its
+ * own: one copied when the factory was made would be refused by the next worklet).
+ */
+class TokenHttp(private val upstream: HttpDataSource, private val headers: () -> Map<String, String>) : HttpDataSource by upstream {
+  override fun open(dataSpec: DataSpec): Long = upstream.open(dataSpec.withAdditionalHeaders(headers().toMap()))
+
+  class Factory(private val upstream: HttpDataSource.Factory, private val headers: () -> Map<String, String> = { CoreHost.requestHeaders }) : HttpDataSource.Factory {
+    override fun createDataSource(): HttpDataSource = TokenHttp(upstream.createDataSource(), headers)
+
+    override fun setDefaultRequestProperties(defaultRequestProperties: Map<String, String>): HttpDataSource.Factory {
+      upstream.setDefaultRequestProperties(defaultRequestProperties)
+      return this
+    }
+  }
+}
+
 class LevelCheckDataSource(
   private val upstream: HttpDataSource,
   private val onMismatch: (String, String) -> Unit,

@@ -15,6 +15,8 @@ import java.util.concurrent.Executors
  * their own uid: content://com.baccarancia.mpfy.art/cover/<sourceId>/<coverId>/<small|large>.
  * Exported and read only; it serves only immutable covers named by unguessable ids (reachable only
  * through the token-protected library), fetched from the core and cached, and is never a proxy.
+ * A cover not in the cache is fetched only when this process gave its URI out (Artwork.given):
+ * another app naming covers by itself wakes nothing.
  */
 class ArtProvider : ContentProvider() {
   private val fetcher by lazy {
@@ -22,7 +24,7 @@ class ArtProvider : ContentProvider() {
     dir.mkdirs()
     // Temporary files a process that died left behind.
     dir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }
-    ArtFetcher(ArtCache(dir), HttpOpener(CoreHost.requestHeaders, connectMs = 8_000, readMs = 8_000), CoreHost.gate, timer)
+    ArtFetcher(ArtCache(dir), HttpOpener(CoreHost.requestHeaders, connectMs = 8_000, readMs = 8_000), CoreHost.gate, timer, wanted = { Artwork.given.has(it) })
   }
 
   override fun onCreate(): Boolean = true

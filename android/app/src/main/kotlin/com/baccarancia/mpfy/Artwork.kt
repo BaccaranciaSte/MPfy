@@ -33,7 +33,34 @@ object Artwork {
     val uri: String get() = contentUri(sourceId, coverId, size)
   }
 
-  fun contentUri(sourceId: String, coverId: String, size: String) = "content://$AUTHORITY/cover/$sourceId/$coverId/$size"
+  fun contentUri(sourceId: String, coverId: String, size: String): String {
+    given.add("$sourceId/$coverId/$size")
+    return "content://$AUTHORITY/cover/$sourceId/$coverId/$size"
+  }
+
+  /**
+   * The covers this process handed out as content URIs (the notification, the car's lists). The
+   * provider is open to every app, and a cover it does not hold wakes the core and asks a source:
+   * that is done only for a cover we gave somebody to show.
+   */
+  val given = Given()
+
+  /** The last [max] keys added, any thread. */
+  class Given(private val max: Int = 20_000) {
+    private val keys = object : LinkedHashMap<String, Boolean>(256, 0.75f, true) {
+      override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > max
+    }
+
+    @Synchronized
+    fun add(key: String) {
+      keys[key] = true
+    }
+
+    @Synchronized
+    fun has(key: String): Boolean = keys[key] != null
+
+    fun has(key: Key): Boolean = has("${key.sourceId}/${key.coverId}/${key.size}")
+  }
 
   /** The provider's path /cover/<8 hex, or 0000>/<24 hex>/<small|large>, or null. */
   fun keyOf(path: String?): Key? {
@@ -58,7 +85,10 @@ object Artwork {
     if (u.rawFragment != null || u.rawUserInfo != null) return null
     if (u.scheme == "content") {
       if (u.rawAuthority != AUTHORITY || u.rawQuery != null) return null
-      return keyOf(u.rawPath)?.uri?.takeIf { it == url }
+      val key = keyOf(u.rawPath) ?: return null
+      // Our own URI coming back (a list rebuilt from what the car was given): compared before it counts as given.
+      if ("content://$AUTHORITY/cover/${key.sourceId}/${key.coverId}/${key.size}" != url) return null
+      return key.uri
     }
     if (u.scheme != "http" || u.host != "127.0.0.1" || u.port != CORE_PORT) return null
     val p = (u.rawPath ?: return null).split('/')
@@ -129,7 +159,8 @@ class ArtCache(val dir: File, private val maxBytes: Long = 64L * 1024 * 1024) {
  * (its ETag "<coverId>.<size>") is cached; the original a source serves while that size is not
  * made yet comes back as a temporary file, fetched again next time. The provider is open to every
  * app: a source that is not one of ours is refused before anything is read, held or waited for,
- * and a source still down once the gate's wait is over is not asked.
+ * a cover that is neither held nor one we gave out ([wanted]) is refused the same way, and a source
+ * still down once the gate's wait is over is not asked.
  */
 class ArtFetcher(
   private val cache: ArtCache,
@@ -138,6 +169,7 @@ class ArtFetcher(
   private val timer: ScheduledExecutorService,
   private val origin: String = ORIGIN,
   private val timeoutMs: Long = 8_000,
+  private val wanted: (Artwork.Key) -> Boolean = { true },
 ) {
   /** A file to serve: [temp] ones are deleted once opened. */
   data class Fetched(val file: File, val temp: Boolean)
@@ -148,6 +180,7 @@ class ArtFetcher(
   fun open(key: Artwork.Key): Fetched {
     if (!gate.isSource(key.sourceId)) throw FileNotFoundException("cover ${key.fileName}: not a source")
     cache.get(key)?.let { return Fetched(it, false) }
+    if (!wanted(key)) throw FileNotFoundException("cover ${key.fileName}: not one we gave out")
     val lock = locks.computeIfAbsent(key.fileName) { Any() }
     try {
       synchronized(lock) {

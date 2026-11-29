@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.webkit.CookieManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.SecureRandom
@@ -78,17 +79,32 @@ object CoreHost : CoreState {
 
   /**
    * The loopback address is shared by every app on the phone, so the core must tell this app's
-   * requests from anyone else's: a random secret for the life of the process, handed to the core
-   * in the start message, sent by the WebView as the cookie [TOKEN_COOKIE] and by the player, the
-   * downloads and the notification artwork as the header [TOKEN_HEADER]. The core refusing
-   * requests without it is client-core's side of this contract.
+   * requests from anyone else's: a random secret, handed to the core in the start message, sent
+   * by the WebView as the cookie [TOKEN_COOKIE] and by the player, the downloads and the
+   * notification artwork as the header [TOKEN_HEADER]. The core refusing requests without it is
+   * client-core's side of this contract.
+   *
+   * Each worklet has its own, and it becomes the one we send only when that worklet said it holds
+   * the port: with no worklet of ours on the port another app may sit there and read what we send.
+   * What it reads then is a secret no core of ours ever takes (the one of a worklet that is gone,
+   * or one made for nobody), so giving the port back later opens nothing.
    */
-  val token: String = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+  @Volatile
+  var token: String = newToken()
+    private set
   const val TOKEN_HEADER = "X-MPfy-Token"
   const val TOKEN_COOKIE = "mpfy_token"
 
-  /** Default request properties of every native HTTP data source that talks to the core. */
-  val requestHeaders: Map<String, String> = mapOf(TOKEN_HEADER to token)
+  private fun newToken(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+  // The secret of the worklet running now, ours to send once it says "started".
+  private var workletToken: String? = null
+
+  /** The request properties of every native HTTP request to the core: read at each request (the token changes with the worklet). */
+  val requestHeaders: Map<String, String> = object : AbstractMap<String, String>() {
+    override val entries: Set<Map.Entry<String, String>>
+      get() = setOf(java.util.AbstractMap.SimpleImmutableEntry(TOKEN_HEADER, token))
+  }
 
   /** The cookie the WebView carries to [ORIGIN] (set before every page load). */
   fun cookie(): String = "$TOKEN_COOKIE=$token; Path=/; HttpOnly; SameSite=Strict"
@@ -128,8 +144,10 @@ object CoreHost : CoreState {
     val w = Worklet(app)
     val ipc = Ipc(w) // must exist before start()
     val box = Channel<String>(Channel.UNLIMITED)
+    val mine = newToken()
     synchronized(lock) {
       worklet = w
+      workletToken = mine
       outbox = box
       suspended = false
       awake = null
@@ -163,7 +181,7 @@ object CoreHost : CoreState {
         .put("webRoot", webRoot.absolutePath)
         .put("port", CORE_PORT)
         .put("deviceName", Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android")
-        .put("token", token)
+        .put("token", mine)
         // The phone's music: Locale's state beside the core's, the index's covers (read only), the app's version.
         .put("phoneDir", File(app.filesDir, "mpfy-state.json").absolutePath + ".phone")
         .put("artDir", LocalMusic.artDir(app).absolutePath)
@@ -176,6 +194,9 @@ object CoreHost : CoreState {
       synchronized(lock) {
         if (worklet === w) {
           worklet = null
+          workletToken = null
+          // Nobody of ours is on the port now: from here on we send a secret made for nobody.
+          token = newToken()
           outbox = null
           suspended = false
           awake = null
@@ -218,7 +239,13 @@ object CoreHost : CoreState {
     when (m.optString("t")) {
       "started" -> {
         Log.i(TAG, "client core listening on 127.0.0.1:${m.optInt("port")}")
-        synchronized(lock) { if (worklet === w && !suspended) awake = SystemClock.elapsedRealtime() }
+        val mine = synchronized(lock) {
+          if (worklet === w && !suspended) awake = SystemClock.elapsedRealtime()
+          if (worklet === w) workletToken?.also { token = it } else null
+        }
+        if (mine == null) return
+        // A page already open goes on with the new worklet: its cookie first, then the word that the core is there.
+        runCatching { CookieManager.getInstance().setCookie(ORIGIN, cookie()) }.onFailure { Log.w(TAG, "cookie not set: $it") }
         _ready.value = true
       }
       "start-failed" -> {

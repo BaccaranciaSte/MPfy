@@ -295,4 +295,26 @@ class ArtFetcherTest {
     assertNull(c.get(keys[0]))
     assertTrue(c.get(keys[1]) != null && c.get(keys[2]) != null)
   }
+
+  @Test
+  fun aCoverNobodyWasGivenWakesNothing() {
+    val given = Artwork.Given(max = 2)
+    val f = ArtFetcher(ArtCache(dir), opener, gate, timer, origin = "http://core", wanted = { given.has(it) })
+    try {
+      f.open(key)
+      throw AssertionError("a cover nobody was given was fetched")
+    } catch (e: FileNotFoundException) {
+      assertTrue(e.message!!.contains("not one we gave out"))
+    }
+    assertEquals("the core was not woken or asked", emptyList<String>(), log)
+    // Only the last ones given count.
+    given.add("a3435d00/0123456789abcdef01234567/small")
+    assertTrue(given.has(key))
+    given.add("a3435d00/111111111111111111111111/small")
+    given.add("a3435d00/222222222222222222222222/small")
+    assertFalse(given.has(key))
+    // The URIs the app builds are given.
+    val uri = Artwork.contentUri("a3435d00", "0123456789abcdef01234567", "large")
+    assertTrue(Artwork.given.has(Artwork.keyOf(java.net.URI(uri).rawPath)!!))
+  }
 }
