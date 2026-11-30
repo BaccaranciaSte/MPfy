@@ -13,7 +13,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { parseFile } from 'music-metadata'
 import { createMPfy, SERVER_VERSION } from '../server/app.mjs'
-import { parseLrc, parsePlain, parseLyricsText, isLrcText, hasTimeTag, lyricsFromTags, plainMisread, LyricsError, MAX_LINES, MAX_LINE, MAX_LYRICS_BYTES } from '../server/lrc.mjs'
+import { parseLrc, parsePlain, parseLyricsText, isLrcText, hasTimeTag, lyricsFromTags, plainMisread, unvoiced, syncedFrom, LyricsError, MAX_LINES, MAX_LINE, MAX_LYRICS_BYTES } from '../server/lrc.mjs'
 import { Lyrics, keyOf, queryOf, retryAfterMs, MISS_RETRY_MS, PACE_MS, PUBLISH_MS, MAX_TRIES, RETRY_BASE_MS, BACKOFF, FILL_DELAY_MS, MAX_RETRY_AFTER_MS } from '../server/lyrics.mjs'
 import { Journal } from '../server/journal.mjs'
 import { UNKNOWN_ALBUM } from '../server/media.mjs'
@@ -426,9 +426,9 @@ test('lines for other readers ([x-romaji:...]) are no lyrics: the text is synced
   assert.equal(isLrcText(OTHER_READERS), true, 'the lines of other readers do not count')
   assert.deepEqual(parseLrc(OTHER_READERS).lines, [
     { t: 1000, text: 'prima riga', ro: 'dakara', tr: 'So' },
-    { t: 2000, text: 'seconda riga', ro: 'kimi', tr: 'you' },
-    { t: 3000, text: 'terza', ro: 'suki', tr: 'like' }
-  ], 'how a line is read and what it means stay beside it')
+    { t: 2000, text: 'seconda riga', v: 2, ro: 'kimi', tr: 'you' },
+    { t: 3000, text: 'terza', bg: 1, ro: 'suki', tr: 'like' }
+  ], 'how a line is read and what it means stay beside it, and who sings it when it is not the first voice')
   // Words that are not ASCII, a time no line has, base64 that is none, and an offset.
   const b64 = (s) => Buffer.from(s, 'utf8').toString('base64')
   const odd = ['[offset:500]', '[x-translation:1000:' + b64('perché no – 裸の勇者 🎵') + ']', '[x-translation:9999:' + b64('di nessuno') + ']', '[x-romaji:2000:!!!]', '[x-translation:2000:' + Buffer.from([0xff, 0x41]).toString('base64') + ']',
@@ -473,7 +473,7 @@ test('a text the older rules kept as plain, with the lines of other readers in i
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).lines.map((l) => [l.text, l.tr]), [['prima riga', 'So'], ['seconda riga', 'you'], ['terza', 'like']])
   assert.equal(app.lyrics.stats.tagsRead, 1, 'only the text that was misread')
   assert.equal(fs.readFileSync(path.join(dir, 'lyrics', plainId + '.json'), 'utf8'), plainBefore, 'a plain text that is plain stays')
-  assert.equal(fs.readFileSync(path.join(dir, 'lyrics', 'tag-rules'), 'utf8').trim(), '3')
+  assert.equal(fs.readFileSync(path.join(dir, 'lyrics', 'tag-rules'), 'utf8').trim(), '4')
   await waitFor(() => app.library.publicTrack(app.library.getTrack(id)).lyrics === 'synced', { what: 'the flag' })
   await app.close()
   // Checked once: the next start opens no text.
@@ -481,6 +481,60 @@ test('a text the older rules kept as plain, with the lines of other readers in i
   await again.app.jobsStarted
   await again.app.jobs.idle()
   assert.equal(again.app.lyrics.stats.tagsRead, 0)
+})
+
+test('who sings a line (v1:, v2:, bg:) is never among the words: a second voice is kept beside the line, in an LRC, in a tag\'s lines and in a plain text', () => {
+  const lrc = ['[00:01.00]v1:prima', '[00:02.00] V2 : seconda', '[00:03.00]<00:03.00>v3:<00:03.10>terza <00:03.50>voce', '[00:04.00]bg: dietro', '[00:05.00]v2:', '[00:06.00]senza nessuno'].join('\n')
+  assert.deepEqual(parseLrc(lrc).lines, [
+    { t: 1000, text: 'prima' },
+    { t: 2000, text: 'seconda', v: 2 },
+    { t: 3000, text: 'terza voce', v: 3 },
+    { t: 4000, text: 'dietro', bg: 1 },
+    { t: 5000, text: '' },
+    { t: 6000, text: 'senza nessuno' }
+  ], 'the first voice is the text\'s own, a pause is nobody\'s')
+  assert.deepEqual(parseLrc('[00:01.00]v12:una\n[00:02.00]v123:non una voce\n[00:03.00]vita: una parola').lines.map((l) => [l.text, l.v]), [['una', 12], ['v123:non una voce', undefined], ['vita: una parola', undefined]])
+  // The lines of an ID3 SYLT come with it too.
+  const tag = syncedFrom([{ t: 1000, text: 'v1:prima' }, { t: 2000, text: 'v2:seconda' }, { t: 3000, text: 'bg:dietro' }, { t: 4000, text: 'liscia' }])
+  assert.deepEqual(tag.lines, [{ t: 1000, text: 'prima' }, { t: 2000, text: 'seconda', v: 2 }, { t: 3000, text: 'dietro', bg: 1 }, { t: 4000, text: 'liscia' }])
+  assert.equal(parsePlain('v1:una riga\nv2: un\'altra\n\nbg:in fondo\nliscia').text, 'una riga\nun\'altra\n\nin fondo\nliscia')
+  assert.equal(plainMisread('v1:una riga\nun\'altra'), true)
+})
+
+test('lyrics kept with who sings among the words lose it as they are: the same object when nothing changes', () => {
+  const kept = { kind: 'synced', lines: [{ t: 1000, text: 'v1:prima', ro: 'purima' }, { t: 2000, text: 'v2:seconda', tr: 'second' }, { t: 3000, text: 'bg:dietro' }, { t: 4000, text: '' }] }
+  assert.deepEqual(unvoiced(kept), { kind: 'synced', lines: [{ t: 1000, text: 'prima', ro: 'purima' }, { t: 2000, text: 'seconda', v: 2, tr: 'second' }, { t: 3000, text: 'dietro', bg: 1 }, { t: 4000, text: '' }] })
+  const clean = { kind: 'synced', lines: SYNCED }
+  assert.equal(unvoiced(clean), clean)
+  assert.deepEqual(unvoiced({ kind: 'plain', text: 'v1:una\nv2:due' }), { kind: 'plain', text: 'una\ndue' })
+  const plain = { kind: 'plain', text: PLAIN }
+  assert.equal(unvoiced(plain), plain)
+  const only = { kind: 'synced', lines: [{ t: 1, text: 'v1:' }] }
+  assert.equal(unvoiced(only), only, 'a text that would be left with no words stays as it is')
+  assert.equal(unvoiced(null), null)
+})
+
+test('a text an older source kept with who sings in it is cleaned at the next start as it is, whatever it came from, and no file is read for it', async (t) => {
+  const c = cleanup(t)
+  const dir = c.dir(tmpDir())
+  const ownerProfile = makeProfile()
+  let id
+  {
+    const { app, owner } = await start(t, { dataDir: dir, ownerProfile })
+    id = (await upload(owner, 'voci.mp3', mp3('Voci', [usltFrame(LRC)]))).id
+    await app.close()
+  }
+  // As a source before these rules left it: who sings among the words, the check at the rules before.
+  const file = path.join(dir, 'lyrics', id + '.json')
+  fs.writeFileSync(file, JSON.stringify({ kind: 'synced', lines: [{ t: 1000, text: 'v1:prima' }, { t: 2000, text: 'v2:seconda' }, { t: 3000, text: 'bg:dietro' }] }))
+  fs.writeFileSync(path.join(dir, 'lyrics', 'tag-rules'), '3\n')
+  const { app } = await start(t, { dataDir: dir, ownerProfile })
+  await app.jobsStarted
+  await app.jobs.idle()
+  await waitFor(() => fs.readFileSync(path.join(dir, 'lyrics', 'tag-rules'), 'utf8').trim() === '4', { what: 'the rules checked' })
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { kind: 'synced', lines: [{ t: 1000, text: 'prima' }, { t: 2000, text: 'seconda', v: 2 }, { t: 3000, text: 'dietro', bg: 1 }] })
+  assert.equal(app.lyrics.stats.tagsRead, 0, 'what was kept says it itself')
+  await app.close()
 })
 
 // ------------------------------------------------------------ the journal

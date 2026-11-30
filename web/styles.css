@@ -734,6 +734,18 @@ a.meta-owner:hover { text-decoration: underline; }
 .lyr .now { color: #fff; }
 .lyr .next { color: rgba(0, 0, 0, .55); }
 .lyr.is-still p { color: rgba(255, 255, 255, .92); }
+/* Who sings is never written: the first voice keeps the white above, a second, third... voice has
+   a colour of its own in the same three states (light when sung, faded once past, its dark shade
+   when still to come), a line sung behind the others leans. */
+.lyr .v2 { --voice: 255, 214, 130; --voice-dark: 58, 34, 0; }
+.lyr .v3 { --voice: 150, 226, 255; --voice-dark: 0, 38, 60; }
+.lyr .v4 { --voice: 255, 178, 214; --voice-dark: 64, 8, 38; }
+.lyr .v5 { --voice: 180, 245, 192; --voice-dark: 6, 46, 18; }
+.lyr .v2.past, .lyr .v3.past, .lyr .v4.past, .lyr .v5.past { color: rgba(var(--voice), .6); }
+.lyr .v2.now, .lyr .v3.now, .lyr .v4.now, .lyr .v5.now { color: rgb(var(--voice)); }
+.lyr .v2.next, .lyr .v3.next, .lyr .v4.next, .lyr .v5.next { color: rgba(var(--voice-dark), .74); }
+.lyr.is-still p.v2, .lyr.is-still p.v3, .lyr.is-still p.v4, .lyr.is-still p.v5 { color: rgba(var(--voice), .95); }
+.lyr .bg { font-style: italic; }
 /* "Commenti": the count, the newest two (a tiny photo, the name, the text on one line). */
 .cm-card { padding: 14px 16px 12px; border-radius: 10px; background: rgba(255, 255, 255, .07); cursor: pointer; outline: none; }
 .cm-card .card-head { margin-bottom: 4px; }

@@ -155,7 +155,7 @@
 //                                          the others), say=<trackId>&source=<id>&from=<profileId>
 //                                          &text=<t> (a comment now), many=<trackId>&source=<id>
 //                                          &n=<k> (k comments of k people), lyrics=<trackId>
-//                                          &source=<id>&kind=synced|plain|instrumental|none
+//                                          &source=<id>&kind=synced|voices|plain|instrumental|none
 //   GET /__mock/state                      a summary as JSON
 
 import http from 'node:http';
@@ -3987,6 +3987,13 @@ function mockHelper(url, res) {
       if (kind === 'none') srv.lyrics.delete(tid);
       else if (kind === 'plain') srv.lyrics.set(tid, { kind: 'plain', text: "Una riga ferma\nun'altra ancora", from: 'lrc' });
       else if (kind === 'instrumental') srv.lyrics.set(tid, { kind: 'instrumental', from: 'lrclib' });
+      // voices: several people sing. Who sings beside the line as a source of today says it (v, bg),
+      // and still among the words on two lines, as a source before that answered.
+      else if (kind === 'voices') {
+        const who = [{}, {}, { v: 2 }, { v: 2 }, {}, { v: 3 }, { bg: 1 }, { v: 4 }, { v: 5 }, {}, {}, {}];
+        const said = ['Lascio il molo al buio', 'il vento sa il mio nome', 'Ti aspetto sulla riva', 'con la lanterna accesa', 'Torno quando il mare dorme', 'Noi restiamo qui a guardare', 'restiamo qui', 'Una vela in lontananza', 'e la corrente che la porta', 'v2:Scrivimi dal faro', 'bg:dal faro', 'v1:Domani si riparte'];
+        srv.lyrics.set(tid, { kind: 'synced', lines: timed(said, 3, 6).map((l, i) => ({ ...l, ...who[i] })), from: 'lrc' });
+      }
       else srv.lyrics.set(tid, { kind: 'synced', lines: timed(['Prima riga di prova', 'seconda riga di prova', 'terza riga di prova', 'quarta riga di prova'], 3, 8), from: 'lrc' });
       changedShared(srv, { tracks: [tid] });
     }

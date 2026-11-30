@@ -46,7 +46,7 @@ import path from 'node:path'
 import { isTrackId } from './ids.mjs'
 import { readAudio, UNKNOWN_ARTIST, UNKNOWN_ALBUM } from './media.mjs'
 import { Journal } from './journal.mjs'
-import { parseLrc, parsePlain, parseLyricsText, lyricsFromTags, plainMisread, LyricsError } from './lrc.mjs'
+import { parseLrc, parsePlain, parseLyricsText, lyricsFromTags, plainMisread, unvoiced, LyricsError } from './lrc.mjs'
 import { ensureDir, writeAtomicSync, unlinkQuiet, log, logError } from './util.mjs'
 
 export const LRCLIB_URL = 'https://lrclib.net'
@@ -70,7 +70,11 @@ const FROMS = new Set(['tag', 'lrc', 'lrclib'])
 // The rules that read a file's tags (lrc.mjs), counted: lyrics/tag-rules holds the number the
 // stored texts were checked against. 2: the lines of other readers ([x-romaji:...]) are no lyrics.
 // 3: two of them are kept beside their line (how it is read, what it means).
-const TAG_RULES = 3
+// 4: who sings a line (v1:, v2:, bg:) is no words, whatever the text came from: what was kept
+//    says it itself, so no file is read for it.
+const TAG_RULES = 4
+// The rules up to this one are checked by reading the files again.
+const FILE_RULES = 3
 const STATES = new Set(['found', 'none', 'failed', 'removed'])
 const KEY_RE = /^[0-9a-f]{16}$/
 const FILE_RE = /^([0-9a-f]{24})\.json$/
@@ -375,6 +379,27 @@ export class Lyrics {
     } catch {}
     if (checked >= TAG_RULES) return
     let n = 0
+    // Who sings, taken out of every text that was kept with it (a tag's, a file's, LRCLIB's).
+    let unvoicedN = 0
+    for (const [id, e] of [...this.index.map]) {
+      if (this._closed) return
+      if (e === null || (e.kind !== 'synced' && e.kind !== 'plain')) continue
+      try {
+        const kept = JSON.parse(await fs.promises.readFile(this.fileOf(id), 'utf8'))
+        const clean = unvoiced(kept)
+        if (clean !== kept) {
+          writeAtomicSync(this.fileOf(id), JSON.stringify(clean.kind === 'synced' ? { kind: 'synced', lines: clean.lines } : { kind: 'plain', text: clean.text }))
+          unvoicedN++
+        }
+      } catch {}
+      if (++n % SCAN_BATCH === 0) await new Promise((resolve) => setImmediate(resolve))
+    }
+    if (unvoicedN > 0) log('lyrics: who sings is no longer among the words of ' + unvoicedN + ' text(s)')
+    if (checked >= FILE_RULES) {
+      this._rulesChecked()
+      return
+    }
+    n = 0
     for (const [id, e] of [...this.index.map]) {
       if (this._closed) return
       if (e === null || e.from !== 'tag' || this.library.getTrack(id) === null) continue

@@ -14,6 +14,8 @@
 // them (it asks once a track stayed 1 s); a song without lyrics closes it.
 //
 // Both sit on the colour of the cover (--lyr, color.js lyricsColor), else on the player's.
+// Who sings is never written: a second, third... voice has its own colour (v2 to v5 by turns), a
+// line sung behind the others leans (bg); the first voice keeps the text's own white.
 // A double tap on a line jumps once; a tap that stops a glide jumps nowhere (the browser takes it).
 
 import { h, iconBtn, repeatTap, markFresh } from '../js/dom.js';
@@ -22,7 +24,7 @@ import { player } from '../js/player.js';
 import { store } from '../js/store.js';
 import { openLayer } from '../js/router.js';
 import { addTicker } from '../js/ticker.js';
-import { lyrics, lyricsSource, currentLine, cardWindow, lineClass, firstLines, plainLines } from '../js/lyrics.js';
+import { lyrics, lyricsSource, currentLine, cardWindow, lineClass, voiceClass, firstLines, plainLines } from '../js/lyrics.js';
 import { seekBar, playPauseButton } from './controls.js';
 import { holdModal } from './sheet.js';
 
@@ -85,7 +87,7 @@ export function lyricsCard() {
         ps[k - a].dataset.t = String(ls[k].t);
       }
     }
-    for (let k = a; k < b; k++) ps[k - a].className = lineClass(k, i);
+    for (let k = a; k < b; k++) ps[k - a].className = lineClass(k, i) + voiceClass(ls[k]);
   }
 
   function show(id) {
@@ -192,14 +194,17 @@ export function openLyricsFull(songId) {
     if (pick.synced) {
       lines.classList.remove('is-still');
       ps = pick.lyr.lines.map((l) => {
-        const p = h('p', { class: 'next', dataset: { t: String(l.t) } }, l.text);
+        const p = h('p', { class: 'next' + voiceClass(l), dataset: { t: String(l.t) } }, l.text);
         if (l.ro) p.append(h('span', { class: 'lyr-sub' }, l.ro));
         if (l.tr) p.append(h('span', { class: 'lyr-sub lyr-tr' }, l.tr));
         return p;
       });
     } else {
       lines.classList.add('is-still');
-      ps = plainLines(pick.lyr).map((l) => h('p', {}, l));
+      // A synced text shown still keeps the colour of who sings each line.
+      ps = pick.lyr.kind === 'synced'
+        ? pick.lyr.lines.map((l) => h('p', voiceClass(l) ? { class: voiceClass(l).trim() } : {}, l.text))
+        : plainLines(pick.lyr).map((l) => h('p', {}, l));
     }
     lines.replaceChildren(...ps);
     lines.scrollTop = 0;
@@ -237,8 +242,9 @@ export function openLyricsFull(songId) {
       // Only the lines between the old and the new current one change class.
       const lo = Math.max(0, Math.min(i, cur) - 1);
       const hi = Math.min(ps.length - 1, Math.max(i, cur) + 1);
-      if (cur === -2) for (let k = 0; k < ps.length; k++) ps[k].className = lineClass(k, i);
-      else for (let k = lo; k <= hi; k++) ps[k].className = lineClass(k, i);
+      const ls = pick.lyr.lines;
+      if (cur === -2) for (let k = 0; k < ps.length; k++) ps[k].className = lineClass(k, i) + voiceClass(ls[k]);
+      else for (let k = lo; k <= hi; k++) ps[k].className = lineClass(k, i) + voiceClass(ls[k]);
       cur = i;
       centered = false;
     }

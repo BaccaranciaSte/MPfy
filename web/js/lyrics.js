@@ -45,6 +45,21 @@ function emit() {
 // ---------------------------------------------------------------------------------------------
 // pure pieces (the unit checks run them)
 
+// Who sings a line, as some files write it before the words (v1:, v2:, bg:). A source of today
+// takes it out and says it beside the line (`v`, `bg`); a copy kept from an older one still has
+// it among the words: it is never shown, and it becomes the line's colour.
+const VOICE_RE = /^\s*(?:v(\d{1,2})|(bg))\s*:\s*/i;
+/** The colours a voice may have besides the text's own: the fifth voice takes the second's again. */
+export const VOICE_COLOURS = 4;
+
+/** A line's words without who sings them: { text, v (0: the first voice or none), bg }. */
+export function splitVoice(text) {
+  const m = VOICE_RE.exec(text);
+  if (!m) return { text, v: 0, bg: false };
+  const n = m[1] !== undefined ? Number(m[1]) : 0;
+  return { text: text.slice(m[0].length), v: n >= 2 ? n : 0, bg: m[2] !== undefined };
+}
+
 /** A source's answer (or a kept copy) as { kind: 'synced', lines } or { kind: 'plain', text }, or null. */
 export function normLyrics(d) {
   if (!d || typeof d !== 'object') return null;
@@ -54,7 +69,12 @@ export function normLyrics(d) {
       if (lines.length >= MAX_LINES) break;
       const t = Number(l && l.t);
       if (!Number.isFinite(t) || t < 0) continue;
-      const line = { t: Math.round(t), text: typeof l.text === 'string' ? l.text.slice(0, 2000) : '' };
+      const who = splitVoice(typeof l.text === 'string' ? l.text.slice(0, 2000) : '');
+      const line = { t: Math.round(t), text: who.text };
+      // Who sings it, when it is not the first voice: said by the source, or found among the words.
+      const v = who.v || (Number.isInteger(l.v) && l.v >= 2 && l.v <= 99 ? l.v : 0);
+      if (line.text.trim() && v) line.v = v;
+      if (line.text.trim() && (who.bg || l.bg === 1 || l.bg === true)) line.bg = 1;
       // Beside a line, when the file had them: how it is read in Latin letters, what it means.
       if (typeof l.ro === 'string' && l.ro.trim()) line.ro = l.ro.slice(0, 2000);
       if (typeof l.tr === 'string' && l.tr.trim()) line.tr = l.tr.slice(0, 2000);
@@ -64,7 +84,13 @@ export function normLyrics(d) {
     lines.sort((a, b) => a.t - b.t);
     return lines.length ? { kind: 'synced', lines } : null;
   }
-  if (d.kind === 'plain' && typeof d.text === 'string' && d.text.trim()) return { kind: 'plain', text: d.text.slice(0, 65536) };
+  if (d.kind === 'plain' && typeof d.text === 'string' && d.text.trim()) {
+    const text = d.text.slice(0, 65536);
+    // Who sings is no words in a text that stands still either.
+    if (!/(?:^|\n)\s*(?:v\d{1,2}|bg)\s*:/i.test(text)) return { kind: 'plain', text };
+    const clean = text.replace(/\r\n?/g, '\n').split('\n').map((l) => splitVoice(l).text).join('\n');
+    return { kind: 'plain', text: clean.trim() ? clean : text };
+  }
   return null;
 }
 
@@ -92,6 +118,9 @@ export function cardWindow(n, i) {
 
 /** past, now or next of line k when line i is the current one. */
 export const lineClass = (k, i) => (k < i ? 'past' : k === i ? 'now' : 'next');
+
+/** The class of who sings a line, to add after lineClass: ' v2' to ' v5' by turns, ' bg', or ''. */
+export const voiceClass = (l) => (l && l.v ? ` v${((l.v - 2) % VOICE_COLOURS) + 2}` : '') + (l && l.bg ? ' bg' : '');
 
 /** The lines of a plain text (a synced one shown still: its lines' texts). */
 export function plainLines(lyr) {

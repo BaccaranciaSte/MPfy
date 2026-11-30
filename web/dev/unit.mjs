@@ -1228,7 +1228,7 @@ const grouped = (vs) => songs.groupVersions(vs).map((g) => g.map((i) => `${vs[i]
 
 // ===== the songs: the lyrics as they follow the song =====
 {
-  const { currentLine, cardWindow, lineClass, firstLines, plainLines, looksSynced, normLyrics } = await imp('js/lyrics.js');
+  const { currentLine, cardWindow, lineClass, voiceClass, firstLines, plainLines, looksSynced, normLyrics } = await imp('js/lyrics.js');
   const lines = [{ t: 6000, text: 'Lascio il molo al buio' }, { t: 15500, text: 'rosso a sinistra' }, { t: 25000, text: 'verde a destra' }, { t: 34500, text: 'non chiedo dove vado' }, { t: 44000, text: 'basta che tu mi veda' }];
   check(currentLine(lines, 0) === -1 && currentLine(lines, 5999) === -1, 'before the first line: none is current');
   check(currentLine(lines, 6000) === 0 && currentLine(lines, 25000) === 2 && currentLine(lines, 34499) === 2, 'at a line time that line is current, just before it the one before');
@@ -1245,6 +1245,11 @@ const grouped = (vs) => songs.groupVersions(vs).map((g) => g.map((i) => `${vs[i]
   check(!normLyrics({ kind: 'instrumental' }) && !normLyrics({ kind: 'plain', text: '  ' }) && !normLyrics({ kind: 'synced', lines: [] }) && normLyrics({ kind: 'plain', text: 'riga' }).text === 'riga', 'no lyrics: an instrumental, an empty text, no lines');
   const beside = normLyrics({ kind: 'synced', lines: [{ t: 1, text: 'a', ro: 'ei', tr: 'the a' }, { t: 2, text: 'b', ro: 7, tr: '  ' }] });
   check(JSON.stringify(beside.lines) === JSON.stringify([{ t: 1, text: 'a', ro: 'ei', tr: 'the a' }, { t: 2, text: 'b' }]), 'beside a line: how it is read and what it means are kept, anything else is not', JSON.stringify(beside.lines));
+  // Who sings: said by the source beside the line, or still among the words of a copy an older source gave.
+  const voices = normLyrics({ kind: 'synced', lines: [{ t: 1, text: 'v1:prima' }, { t: 2, text: 'seconda', v: 2 }, { t: 3, text: ' V3 : terza' }, { t: 4, text: 'bg:dietro' }, { t: 5, text: 'quinta', v: 6, bg: 1 }, { t: 6, text: 'v2:' }, { t: 7, text: 'strana', v: 1 }, { t: 8, text: 'vita: una parola', v: 'x' }] });
+  check(JSON.stringify(voices.lines) === JSON.stringify([{ t: 1, text: 'prima' }, { t: 2, text: 'seconda', v: 2 }, { t: 3, text: 'terza', v: 3 }, { t: 4, text: 'dietro', bg: 1 }, { t: 5, text: 'quinta', v: 6, bg: 1 }, { t: 6, text: '' }, { t: 7, text: 'strana' }, { t: 8, text: 'vita: una parola' }]), 'who sings is never among the words: a second voice and a line sung behind are kept beside the line, the first voice and a pause are not', JSON.stringify(voices.lines));
+  check(voices.lines.map((l) => lineClass(0, 0) + voiceClass(l)).join('|') === 'now|now v2|now v3|now bg|now v2 bg|now|now|now' && voiceClass({ t: 1, text: 'a', v: 5 }) === ' v5' && voiceClass({ t: 1, text: 'a', v: 7 }) === ' v3' && voiceClass(null) === '', 'a voice has its colour: v2 to v5 by turns (the sixth takes the colour of the second), a line behind leans', voices.lines.map((l) => voiceClass(l)).join('|'));
+  check(normLyrics({ kind: 'plain', text: 'v1:una riga\nv2: un altra\nliscia' }).text === 'una riga\nun altra\nliscia' && normLyrics({ kind: 'plain', text: 'vita: una parola' }).text === 'vita: una parola', 'a text that stands still loses who sings too');
   const many = normLyrics({ kind: 'synced', lines: Array.from({ length: 2500 }, (_, i) => ({ t: i, text: 'r' })) });
   check(many.lines.length === 2000, 'at most 2,000 lines are kept');
   const { lyricsColor } = await imp('js/color.js');

@@ -79,8 +79,27 @@ function base64Text (s, max = 4 * MAX_LINE) {
   return out
 }
 
-// Who sings a line, written after its time by the same tools ([00:14.899]v1:..., bg:): not shown.
-const VOICE_RE = /^(?:v\d{1,2}|bg)\s*:\s*/i
+// Who sings a line, written after its time by the same tools ([00:14.899]v1:..., v2:, bg:): never
+// shown as words. A second, third... voice is kept beside the line as `v` (2 and up: the first is
+// the text's own) and a line sung behind the others as `bg`, so a reader tells them apart by colour.
+const VOICE_RE = /^(?:v(\d{1,2})|(bg))\s*:\s*/i
+
+// A line's words without who sings them: { rest, v (0: the first voice or none), bg }.
+function voiceOf (s) {
+  const rest = s.replace(/^[ \t]+/, '')
+  const m = VOICE_RE.exec(rest)
+  if (m === null) return { rest: s, v: 0, bg: false }
+  const n = m[1] !== undefined ? Number(m[1]) : 0
+  return { rest: rest.slice(m[0].length), v: n >= 2 ? n : 0, bg: m[2] !== undefined }
+}
+
+// Who sings beside a line that has words (a pause is nobody's).
+function voiceOn (l, who) {
+  if (l.text === '') return l
+  if (who.v > 0) l.v = who.v
+  if (who.bg) l.bg = 1
+  return l
+}
 const WORD_TIME_RE = /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ufeff]/g
 
@@ -179,14 +198,46 @@ export function isLrcText (text) {
 export function plainMisread (text) {
   if (typeof text !== 'string') return false
   for (const line of text.split('\n')) {
-    if (META_LINE_RE.test(line.trim()) || leadingTags(line).times.length > 0) return true
+    if (META_LINE_RE.test(line.trim()) || leadingTags(line).times.length > 0 || VOICE_RE.test(line.replace(/^[ \t]+/, ''))) return true
   }
   return false
 }
 
 /**
- * LRC to { kind: 'synced', lines: [{ t, text }] }. A line may also carry `ro` (how it is read in
- * Latin letters) and `tr` (what it means), when the file has them for its time. Throws LyricsError.
+ * Lyrics that were kept ({ kind, lines | text }) with who sings taken out of the words, as today's
+ * rules read them: the same object when nothing changes. A text that would be left with no words
+ * stays as it is.
+ */
+export function unvoiced (lyr) {
+  if (!lyr || typeof lyr !== 'object') return lyr
+  if (lyr.kind === 'synced' && Array.isArray(lyr.lines)) {
+    let changed = false
+    const lines = lyr.lines.map((l) => {
+      if (!l || typeof l.text !== 'string') return l
+      const who = voiceOf(l.text)
+      if (who.rest === l.text) return l
+      changed = true
+      const text = cleanText(who.rest)
+      const out = voiceOn({ t: l.t, text }, who)
+      if (text !== '' && l.ro !== undefined) out.ro = l.ro
+      if (text !== '' && l.tr !== undefined) out.tr = l.tr
+      return out
+    })
+    if (!changed || !lines.some((l) => l && l.text !== '')) return lyr
+    return { kind: 'synced', lines }
+  }
+  if (lyr.kind === 'plain' && typeof lyr.text === 'string') {
+    const text = lyr.text.split('\n').map((l) => voiceOf(l).rest).join('\n').replace(/^\n+|\n+$/g, '')
+    if (text === lyr.text || text.trim() === '') return lyr
+    return { kind: 'plain', text }
+  }
+  return lyr
+}
+
+/**
+ * LRC to { kind: 'synced', lines: [{ t, text }] }. A line may also carry `v` (the voice that sings
+ * it, 2 and up) or `bg` (sung behind the others), `ro` (how it is read in Latin letters) and `tr`
+ * (what it means), when the file has them for its time. Throws LyricsError.
  */
 export function parseLrc (text) {
   const raw = linesOf(text)
@@ -206,9 +257,11 @@ export function parseLrc (text) {
   }
   const lines = []
   for (const { times, rest } of parsed) {
-    const words = cleanText(rest.replace(VOICE_RE, '').replace(WORD_TIME_RE, ''))
+    // A time on the first word may come before who sings it.
+    const who = voiceOf(rest.replace(/^(?:\s*<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>)+/, ''))
+    const words = cleanText(who.rest.replace(WORD_TIME_RE, ''))
     for (const t of times) {
-      const l = { t: Math.max(0, t - offset), text: words }
+      const l = voiceOn({ t: Math.max(0, t - offset), text: words }, who)
       // Only beside words: a line of silence has nothing to read or to mean.
       if (words !== '') {
         const ro = extra.ro.get(t)
@@ -227,7 +280,7 @@ export function parseLrc (text) {
 
 /** A plain text to { kind: 'plain', text }: header tags out, lines cleaned. Throws LyricsError. */
 export function parsePlain (text) {
-  const lines = linesOf(text).filter((l) => !META_LINE_RE.test(l.trim())).map(cleanText)
+  const lines = linesOf(text).filter((l) => !META_LINE_RE.test(l.trim())).map((l) => cleanText(voiceOf(headOf(l, RAW_LINE)).rest))
   while (lines.length > 0 && lines[0] === '') lines.shift()
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
   if (lines.length === 0) throw new LyricsError('empty')
@@ -252,8 +305,9 @@ export function syncedFrom (items, timeOf = (it) => it.t) {
   for (const it of items) {
     const t = it ? timeOf(it) : NaN
     if (!it || typeof it.text !== 'string' || !Number.isFinite(t) || t < 0) continue
-    const text = cleanText(headOf(it.text, RAW_LINE).replace(/^[\r\n]+/, ''))
-    lines.push({ t: Math.round(t), text })
+    const who = voiceOf(headOf(it.text, RAW_LINE).replace(/^[\r\n]+/, ''))
+    const text = cleanText(who.rest)
+    lines.push(voiceOn({ t: Math.round(t), text }, who))
     if (lines.length > MAX_LINES) throw new LyricsError('over 2,000 lines')
     bytes += utf8Length(text) + 1
     if (bytes > MAX_LYRICS_BYTES) throw new LyricsError('over 64 KB')
